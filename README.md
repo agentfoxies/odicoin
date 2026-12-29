@@ -54,3 +54,14 @@ That's the only dependency. Then:
 You can mine, send, and use the payment protocol from inside the `odicoin/`
 folder. No installation step is needed — `python3 -m coin` finds the package
 in the current directory.
+
+## Quickstart
+
+```bash
+python3 -m coin wallet new --name alice
+python3 -m coin wallet new --name bob
+# copy the addresses from the output
+
+python3 -m coin send <sender_address> <recipient_address> 250 --fee 10
+python3 -m coin mine
+python3 -m coin wallet list
