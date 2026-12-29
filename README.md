@@ -39,7 +39,9 @@ It implements:
 - `coin/rpc.py` — small JSON RPC for the CLI to talk to a running node
 - `coin/payments.py` — `odc:` URI parsing and invoice tracking
 - `coin/payment_server.py` — HTTP invoice API + minimal POS page
+- `coin/tor.py` — Tor helpers: read the onion hostname, SOCKS5 client for `.onion` peers
 - `coin/cli.py` — command line interface
+- `torrc.example` — template torrc for hosting a hidden service
 - `blockchain.json` — generated chain file (created automatically, gitignored)
 
 ## Running a node
@@ -51,12 +53,80 @@ It implements:
 That's the only dependency. Then:
 
     python3 -m coin wallet new --name yourname
-    python3 -m coin serve --port 8333 --rpc-port 8433 --peer substrate-measure.tun.ply.gg:25565
+    python3 -m coin serve --port 8333 --rpc-port 8433 --peer <seed>.onion:8333
+
+The current seed address is in [SEEDS.md](SEEDS.md). See `## P2P nodes`
+below for Tor installation.
 
 You can mine, send, and use the payment protocol from inside the `odicoin/`
 folder. No installation step is needed — `python3 -m coin` finds the package
 in the current directory.
 
+
+## P2P nodes
+
+Nodes connect over TCP. To reach peers that don't have a public IP,
+use **Tor hidden services** — the default and recommended way.
+
+### Install Tor
+
+| OS | Command |
+|---|---|
+| macOS | `brew install tor && brew services start tor` |
+| Linux | `sudo apt install tor && sudo systemctl start tor` |
+| Windows | [Tor Expert Bundle](https://www.torproject.org/download/tor/) — extract, run `tor.exe` |
+
+You need the **Tor daemon** (background service), not the Tor Browser.
+The daemon listens on SOCKS5 port `9050` — that's what Odicoin's
+`--tor-proxy` connects to.
+
+### Host a node (publish a .onion address)
+
+Add these lines to your torrc — see `torrc.example` for paths per OS:
+
+    HiddenServiceDir /opt/homebrew/var/tor/odicoin/   # macOS
+    HiddenServiceDir /var/lib/tor/odicoin/            # Linux
+    HiddenServicePort 8333 127.0.0.1:8333
+
+Create the directory, `chmod 700` it, and restart Tor. Tor writes your
+address to `hostname` inside that directory.
+
+Start the node and pass `--tor` so it prints the address:
+
+    python3 -m coin serve --port 8333 --rpc-port 8433 \
+        --tor /opt/homebrew/var/tor/odicoin
+
+Output:
+
+    Onion address: <random>.onion:8333
+
+Share that address (put it in SEEDS.md).
+
+### Connect to a seed
+
+    python3 -m coin serve --port 8334 --rpc-port 8434 \
+        --peer <seed>.onion:8333
+
+When `--peer` is a `.onion` address and `--tor-proxy` is not given,
+Odicoin **auto-uses** `127.0.0.1:9050` (Tor's default port). No extra
+flag needed if Tor is running on the default port.
+
+If your Tor SOCKS5 is on a different port, pass `--tor-proxy`:
+
+    python3 -m coin serve --peer <seed>.onion:8333 --tor-proxy 127.0.0.1:9150
+
+### Two nodes on one machine (test)
+
+    # terminal 1 — host
+    python3 -m coin serve --port 8333 --rpc-port 8433 --tor /opt/homebrew/var/tor/odicoin
+
+    # terminal 2 — peer
+    python3 -m coin serve --port 8334 --rpc-port 8434 \
+        --peer <your-onion>.onion:8333
+
+    # terminal 3 — mine, then verify sync
+    python3 -m coin mine --rpc 127.0.0.1:8433
+    python3 -c "import json; d=json.load(open('blockchain.json')); print('height:', len(d['chain']))"
 ## Quickstart
 
 ```bash

@@ -1,0 +1,31 @@
+# Odicoin Tor hidden service configuration
+#
+# Add the two lines at the bottom of your torrc:
+#
+#   macOS (Homebrew): /opt/homebrew/etc/tor/torrc
+#   Linux (apt):      /etc/tor/torrc
+#   Windows (Tor Expert Bundle): <extract-dir>\Data\Tor\torrc
+#
+# Before starting Tor, create the hidden service directory and
+# restrict permissions (Tor refuses to start otherwise):
+#
+#   macOS: mkdir -p /opt/homebrew/var/tor/odicoin && chmod 700 /opt/homebrew/var/tor/odicoin
+#   Linux: sudo mkdir -p /var/lib/tor/odicoin \
+#            && sudo chown debian-tor:debian-tor /var/lib/tor/odicoin \
+#            && sudo chmod 700 /var/lib/tor/odicoin
+#
+# Then restart Tor:
+#
+#   macOS: brew services restart tor
+#   Linux: sudo systemctl restart tor
+#
+# Your onion address appears in the `hostname` file inside HiddenServiceDir:
+#
+#   macOS: cat /opt/homebrew/var/tor/odicoin/hostname
+#   Linux: sudo cat /var/lib/tor/odicoin/hostname
+#
+# Use it in SEEDS.md and share with peers.
+
+# ==== edit paths for your OS ====
+HiddenServiceDir /opt/homebrew/var/tor/odicoin/
+HiddenServicePort 8333 127.0.0.1:8333

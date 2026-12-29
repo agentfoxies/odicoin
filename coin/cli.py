@@ -139,10 +139,19 @@ def cmd_serve(args):
         host, port = p.rsplit(":", 1)
         peers.append((host, int(port)))
 
+    # Auto-default Tor proxy when any peer is a .onion address
     tor_proxy = None
     if getattr(args, "tor_proxy", None):
-        host, port = args.tor_proxy.rsplit(":", 1)
-        tor_proxy = (host, int(port))
+        tp = args.tor_proxy
+        if ":" in tp:
+            host, port = tp.rsplit(":", 1)
+            tor_proxy = (host, int(port))
+        else:
+            tor_proxy = ("127.0.0.1", int(tp))
+    elif any(h.endswith(".onion") for h, _ in peers):
+        tor_proxy = ("127.0.0.1", 9050)
+        print("Tor proxy auto-set to 127.0.0.1:9050 "
+              "(override with --tor-proxy HOST:PORT)")
 
     if getattr(args, "tor", None):
         from .tor import read_onion_hostname
