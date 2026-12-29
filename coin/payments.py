@@ -48,7 +48,7 @@ def parse_uri(uri):
 
 
 class Invoice:
-    def __init__(self, invoice_id, address, secret, amount,
+    def __init__(self, invoice_id, address, secret=None, amount=0,
                  label=None, memo=None, expires_at=None, created_at=None):
         self.id = invoice_id
         self.address = address
@@ -68,7 +68,11 @@ class Invoice:
 
     @classmethod
     def from_dict(cls, d):
-        return cls(**d)
+        data = dict(d)
+        if "id" in data and "invoice_id" not in data:
+            data["invoice_id"] = data.pop("id")
+        data.setdefault("secret", None)
+        return cls(**data)
 
 
 class InvoiceStore:
