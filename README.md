@@ -4,6 +4,8 @@ A minimal cryptocurrency engine modeled on Bitcoin. It uses only the Python
 standard library plus the [`ecdsa`](https://pypi.org/project/ecdsa/) package
 for keys and signatures.
 
+**Real-world trades:** see [TRADES.md](TRADES.md).
+
 It implements:
 
 - **Target-based proof of work**: a block hash is valid if `int(hash, 16) < target`
