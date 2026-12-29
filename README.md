@@ -49,7 +49,7 @@ It implements:
 That's the only dependency. Then:
 
     python3 -m coin wallet new --name yourname
-    python3 -m coin serve --port 8333 --rpc-port 8433 --peer <seed>:<port>
+    python3 -m coin serve --port 8333 --rpc-port 8433 --peer substrate-measure.tun.ply.gg:25565
 
 You can mine, send, and use the payment protocol from inside the `odicoin/`
 folder. No installation step is needed — `python3 -m coin` finds the package
