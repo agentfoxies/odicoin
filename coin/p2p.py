@@ -191,14 +191,18 @@ class Node:
                 continue
             # verify PoW: int(hash) < target
             try:
-                if int(h["hash"], 16) >= self.chain.target:
-                    break
+                h_int = int(h["hash"], 16)
+                if h_int >= self.chain.target:
+                    # allow legacy-static-difficulty headers
+                    initial = self.chain._initial_target() if hasattr(self.chain, "_initial_target") else self.chain.target
+                    if h_int >= initial:
+                        break
             except Exception:
                 break
             need_blocks.append(h)
             prev_hash = h["hash"]
         # request bodies in batches
-        for h in need_blocks[:500]:
+        for h in need_blocks[:2000]:
             await peer.send({"type": "getdata", "kind": "block", "hash": h["hash"]})
 
     async def _on_inv(self, peer, msg):
@@ -258,6 +262,14 @@ class Node:
             )
             await self._drain_orphans()
             self._persist()
+            # continue header sync if still behind
+            if peer.height > len(self.chain.chain):
+                last = getattr(peer, '_last_getheaders_at', -1)
+                if len(self.chain.chain) - last >= 200:
+                    peer._last_getheaders_at = len(self.chain.chain)
+                    locator = [b.hash for b in self.chain.chain[-10:]]
+                    await peer.send({"type": "getheaders",
+                                     "locator": locator, "max": 2000})
 
     async def _on_tx(self, peer, msg):
         try:
