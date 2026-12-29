@@ -131,6 +131,8 @@ def cmd_load(args):
 
 
 def cmd_serve(args):
+    import logging
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     import asyncio
     from .p2p import Node
     chain, path = open_chain(args)
