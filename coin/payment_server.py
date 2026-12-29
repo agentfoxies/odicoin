@@ -33,11 +33,14 @@ POS_HTML = """<!DOCTYPE html>
 <script>
 let cur=null;
 async function createInvoice(){
- const amount=document.getElementById('amount').value;
+ const amount=parseFloat(document.getElementById('amount').value);
+ if(isNaN(amount)||amount<=0){alert('Enter a positive number');return;}
  const r=await fetch('/invoices',{method:'POST',
   headers:{'Content-Type':'application/json'},
-  body:JSON.stringify({amount:parseFloat(amount)})});
- const d=await r.json(); cur=d.id;
+  body:JSON.stringify({amount:amount})});
+ const d=await r.json();
+ if(!r.ok){alert(d.error||'error');return;}
+ cur=d.id;
  document.getElementById('invoice').style.display='block';
  document.getElementById('inv-id').textContent=d.id;
  document.getElementById('inv-amount').textContent=d.amount;
@@ -109,7 +112,13 @@ class PaymentHTTPHandler(BaseHTTPRequestHandler):
             data = json.loads(body)
         except json.JSONDecodeError:
             return self._send(400, {"error": "bad json"})
-        amount = int(data.get("amount", 0))
+        amount = data.get("amount", 0)
+        if amount is None:
+            return self._send(400, {"error": "amount is required"})
+        try:
+            amount = int(amount)
+        except (TypeError, ValueError):
+            return self._send(400, {"error": "amount must be an integer"})
         if amount <= 0:
             return self._send(400, {"error": "amount must be positive"})
         inv = self.server.store.create(
