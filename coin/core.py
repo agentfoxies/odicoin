@@ -419,14 +419,34 @@ class Blockchain:
 
     # ---------- difficulty adjustment ----------
 
-    def adjust_difficulty(self):
-        interval = self.adjust_interval
-        if interval <= 0 or len(self.chain) % interval != 0:
+    def _initial_target(self):
+        if "target" in self.config:
+            return int(self.config["target"], 16)
+        difficulty = int(self.config.get("difficulty", 2))
+        return int("0" * difficulty + "f" * (64 - difficulty), 16)
+
+    def _reset_target(self):
+        self.target = self._initial_target()
+
+    def _adjust_target_for(self, chain, index):
+        """Adjust self.target based on the interval ending at `index` (0-based)."""
+        if getattr(self, "_legacy_pow", False):
             return
-        actual = self.chain[-1].timestamp - self.chain[-interval].timestamp
+        interval = self.adjust_interval
+        if interval <= 0 or (index + 1) % interval != 0:
+            return
+        start = index + 1 - interval
+        if start < 0:
+            return
+        actual = chain[index].timestamp - chain[start].timestamp
         target_time = interval * self.block_time
+        if target_time <= 0:
+            return
         ratio = max(0.25, min(4.0, actual / target_time))
         self.target = int(self.target * ratio)
+
+    def adjust_difficulty(self):
+        self._adjust_target_for(self.chain, len(self.chain) - 1)
 
     # ---------- validation ----------
 
@@ -504,8 +524,35 @@ class Blockchain:
                            for i, (a, v) in enumerate(cb.outputs)]
 
     def _replay(self, chain):
+        try:
+            return self._replay_with_adjustment(chain)
+        except ValueError as e:
+            if "PoW" in str(e):
+                # Legacy chain mined at static config target (before
+                # difficulty-adjustment replay was fixed). Fall back.
+                return self._replay_legacy(chain)
+            raise
+
+    def _replay_with_adjustment(self, chain):
         utxo = {}
         prev = ZERO_HASH
+        self._reset_target()
+        self._legacy_pow = False
+        for b in chain:
+            if b.previous_hash != prev:
+                raise ValueError("chain break at %d" % b.index)
+            self.validate_block(b, utxo)
+            prev = b.hash
+            self._adjust_target_for(chain, b.index)
+        return utxo
+
+    def _replay_legacy(self, chain):
+        """Replay using static config target (legacy chain mined before
+        difficulty-adjustment replay was enforced)."""
+        utxo = {}
+        prev = ZERO_HASH
+        self._reset_target()
+        self._legacy_pow = True
         for b in chain:
             if b.previous_hash != prev:
                 raise ValueError("chain break at %d" % b.index)
@@ -542,8 +589,16 @@ class Blockchain:
             return 'orphan'
         if parent.index != block.index - 1:
             return 'invalid'
-        if block.compute_hash() != block.hash or int(block.hash, 16) >= self.target:
+        if block.compute_hash() != block.hash:
             return 'invalid'
+        if int(block.hash, 16) >= self.target:
+            if (not getattr(self, '_legacy_pow', False)
+                    and int(block.hash, 16) < self._initial_target()):
+                # Legacy chain mined at static config target. Switch to legacy.
+                self._legacy_pow = True
+                self._reset_target()
+            else:
+                return 'invalid'
 
         # extends tip -> validate against a copy, commit on success
         if block.previous_hash == self.chain[-1].hash:
@@ -698,5 +753,7 @@ class Blockchain:
             str(k): float(v) for k, v in data.get("pending_added_at", {}).items()
         }
         chain.blocks_by_hash = {b.hash: b for b in chain.chain}
+        if not hasattr(chain, "_legacy_pow"):
+            chain._legacy_pow = False
         chain._rebuild_pending()
         return chain
