@@ -86,7 +86,7 @@ class Node:
         self.tor_proxy = tor_proxy
 
     async def start(self):
-        server = await asyncio.start_server(self._accept, "0.0.0.0", self.port)
+        server = await asyncio.start_server(self._accept, "0.0.0.0", self.port, limit=4 * 1024 * 1024)
         log.info("listening on :%d", self.port)
         if self.rpc_port:
             from .rpc import RPCServer
@@ -116,7 +116,7 @@ class Node:
             reader, writer = await socks5_connect(
                 self.tor_proxy[0], self.tor_proxy[1], host, port)
         else:
-            reader, writer = await asyncio.open_connection(host, port)
+            reader, writer = await asyncio.open_connection(host, port, limit=4 * 1024 * 1024)
         peer = Peer(self, reader, writer)
         self.peers.append(peer)
         await peer.handshake()

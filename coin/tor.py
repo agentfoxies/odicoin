@@ -19,7 +19,7 @@ async def socks5_connect(proxy_host: str, proxy_port: int,
 
     Returns (reader, writer) just like asyncio.open_connection.
     """
-    reader, writer = await asyncio.open_connection(proxy_host, proxy_port)
+    reader, writer = await asyncio.open_connection(proxy_host, proxy_port, limit=4 * 1024 * 1024)
 
     # greeting: version 5, 1 method, method 0 (no auth)
     writer.write(b"\x05\x01\x00")
