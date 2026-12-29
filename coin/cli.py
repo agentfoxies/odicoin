@@ -138,8 +138,22 @@ def cmd_serve(args):
     for p in args.peer or []:
         host, port = p.rsplit(":", 1)
         peers.append((host, int(port)))
+
+    tor_proxy = None
+    if getattr(args, "tor_proxy", None):
+        host, port = args.tor_proxy.rsplit(":", 1)
+        tor_proxy = (host, int(port))
+
+    if getattr(args, "tor", None):
+        from .tor import read_onion_hostname
+        onion = read_onion_hostname(args.tor)
+        if onion:
+            print(f"Onion address: {onion}:{args.port}")
+        else:
+            print(f"warning: no hostname in {args.tor} — is Tor running?")
+
     node = Node(chain, port=args.port, peers=peers, chain_path=str(path),
-                rpc_port=args.rpc_port or None)
+                rpc_port=args.rpc_port or None, tor_proxy=tor_proxy)
     try:
         asyncio.run(node.start())
     except KeyboardInterrupt:
@@ -281,6 +295,8 @@ def build_parser():
     p.add_argument("--peer", action="append", help="host:port of a peer")
     p.add_argument("--rpc-port", type=int, default=8433,
                    help="RPC port for mine/balance (0 disables)")
+    p.add_argument("--tor", help="hidden service directory (prints onion address)")
+    p.add_argument("--tor-proxy", help="SOCKS5 proxy host:port for .onion peers (e.g. 127.0.0.1:9050)")
     p.add_argument("--file")
 
     p = sub.add_parser("pos", help="run the merchant POS server")

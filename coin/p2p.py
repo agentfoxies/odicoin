@@ -69,7 +69,8 @@ class Peer:
 
 class Node:
     def __init__(self, chain: Blockchain, port=8333, peers=(), chain_path=None,
-                 rpc_port=None, mempool_prune_interval=60, tx_rebroadcast_interval=30):
+                 rpc_port=None, mempool_prune_interval=60, tx_rebroadcast_interval=30,
+                 tor_proxy=None):
         self.chain = chain
         self.port = port
         self.seed_peers = list(peers)
@@ -82,6 +83,7 @@ class Node:
         self.rpc_server = None
         self.mempool_prune_interval = mempool_prune_interval
         self.tx_rebroadcast_interval = tx_rebroadcast_interval
+        self.tor_proxy = tor_proxy
 
     async def start(self):
         server = await asyncio.start_server(self._accept, "0.0.0.0", self.port)
@@ -109,7 +111,12 @@ class Node:
         await peer.read_loop()
 
     async def connect_to(self, host, port):
-        reader, writer = await asyncio.open_connection(host, port)
+        if host.endswith(".onion") and self.tor_proxy:
+            from .tor import socks5_connect
+            reader, writer = await socks5_connect(
+                self.tor_proxy[0], self.tor_proxy[1], host, port)
+        else:
+            reader, writer = await asyncio.open_connection(host, port)
         peer = Peer(self, reader, writer)
         self.peers.append(peer)
         await peer.handshake()
