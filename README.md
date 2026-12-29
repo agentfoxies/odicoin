@@ -40,10 +40,17 @@ It implements:
 - `coin/cli.py` — command line interface
 - `blockchain.json` — generated chain file (created automatically, gitignored)
 
-## Installation (optional)
+## Running a node
 
-The commands below assume you run them from the project folder. To use
-`python3 -m coin` from anywhere:
+    git clone https://github.com/agentfoxies/odicoin.git
+    cd odicoin
+    python3 -m pip install ecdsa
 
-```bash
-python3 -m pip install -e /Users/malek/crypto-coin
+That's the only dependency. Then:
+
+    python3 -m coin wallet new --name yourname
+    python3 -m coin serve --port 8333 --rpc-port 8433 --peer <seed>:<port>
+
+You can mine, send, and use the payment protocol from inside the `odicoin/`
+folder. No installation step is needed — `python3 -m coin` finds the package
+in the current directory.
