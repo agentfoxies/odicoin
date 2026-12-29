@@ -1,0 +1,237 @@
+"""Command line interface for the tiny proof-of-work coin."""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from .core import Blockchain
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+def load_config():
+    with open(BASE_DIR / "config.json") as f:
+        return json.load(f)
+
+
+def default_chain_path():
+    return BASE_DIR / "blockchain.json"
+
+
+def open_chain(args):
+    config = load_config()
+    path = Path(getattr(args, "file", None) or default_chain_path())
+    if path.exists():
+        data = json.loads(path.read_text())
+        chain = Blockchain.from_dict(data)
+    else:
+        chain = Blockchain(config)
+    return chain, path
+
+
+def cmd_wallet(args):
+    chain, path = open_chain(args)
+    if args.action == "new":
+        wallet = chain.create_wallet(name=args.name)
+        print("Wallet created:")
+        print("  name: %s" % (wallet.name or "-"))
+        print("  address: %s" % wallet.address)
+        print("  secret: %s" % wallet.secret)
+    else:
+        if not chain.wallets:
+            print("No wallets.")
+            return
+        for wallet in chain.wallets.values():
+            print("%s  name=%s  balance=%d"
+                  % (wallet.address, wallet.name or "-", chain.get_balance(wallet.address)))
+    chain.save(path)
+
+
+def cmd_send(args):
+    chain, path = open_chain(args)
+    try:
+        amount = int(args.amount)
+        fee = int(args.fee or 0)
+    except ValueError:
+        raise SystemExit("amount and fee must be integers")
+    chain.create_transaction(args.sender, args.recipient, amount, fee=fee)
+    print("Transaction created: %s -> %s amount=%d fee=%d"
+          % (args.sender, args.recipient, amount, fee))
+    chain.save(path)
+
+
+def cmd_mine(args):
+    if getattr(args, "rpc", None):
+        from .rpc import rpc_call, parse_hostport
+        host, port = parse_hostport(args.rpc)
+        block = rpc_call(host, port, "mine")
+        print("Mined block %d, hash=%s, nonce=%d (via rpc %s:%d)"
+              % (block["index"], block["hash"], block["nonce"], host, port))
+        return
+    chain, path = open_chain(args)
+    block = chain.mine()
+    print("Mined block %d, hash=%s, nonce=%d" % (block.index, block.hash, block.nonce))
+    chain.save(path)
+
+
+def cmd_balance(args):
+    if getattr(args, "rpc", None):
+        from .rpc import rpc_call, parse_hostport
+        host, port = parse_hostport(args.rpc)
+        if args.address is None:
+            raise SystemExit("balance --rpc requires an ADDRESS")
+        print("address: %s" % args.address)
+        print("balance: %d (via rpc %s:%d)"
+              % (rpc_call(host, port, "getbalance", {"address": args.address}),
+                 host, port))
+        return
+    chain, path = open_chain(args)
+    if args.address is not None:
+        try:
+            wallet = chain.get_wallet(address=args.address)
+        except ValueError as exc:
+            print("error: %s" % exc)
+            return
+        print("address: %s" % wallet.address)
+        print("balance: %d" % chain.get_balance(wallet.address))
+    else:
+        for wallet in chain.wallets.values():
+            print("%s  balance=%d" % (wallet.address, chain.get_balance(wallet.address)))
+    chain.save(path)
+
+
+def cmd_info(args):
+    config = load_config()
+    chain, path = open_chain(args)
+    print("name: %s" % chain.name)
+    print("symbol: %s" % chain.symbol)
+    print("difficulty: %d" % int(config.get("difficulty", 2)))
+    print("block_reward: %d" % chain.block_reward)
+    print("initial_supply: %d" % chain.initial_supply)
+    print("wallets: %d" % len(chain.wallets))
+    print("blocks: %d" % len(chain.chain))
+    print("pending transactions: %d" % len(chain.pending))
+    print("mempool ttl (seconds): %d" % chain.mempool_ttl)
+
+
+def cmd_save(args):
+    chain, path = open_chain(args)
+    chain.save(path)
+    print("Chain saved to %s" % path)
+
+
+def cmd_load(args):
+    path = Path(args.file or default_chain_path())
+    if not path.exists():
+        raise SystemExit("chain file not found: %s" % path)
+    data = json.loads(path.read_text())
+    chain = Blockchain.from_dict(data)
+    print("Loaded chain with %d blocks from %s" % (len(chain.chain), path))
+
+
+def cmd_serve(args):
+    import asyncio
+    from .p2p import Node
+    chain, path = open_chain(args)
+    peers = []
+    for p in args.peer or []:
+        host, port = p.rsplit(":", 1)
+        peers.append((host, int(port)))
+    node = Node(chain, port=args.port, peers=peers, chain_path=str(path),
+                rpc_port=args.rpc_port or None)
+    try:
+        asyncio.run(node.start())
+    except KeyboardInterrupt:
+        print("\nshutting down")
+
+
+def cmd_pos(args):
+    from .payments import InvoiceStore
+    from .payment_server import run_payment_server
+    chain, path = open_chain(args)
+    store = InvoiceStore(path.parent / "invoices.json")
+    run_payment_server(chain, store, port=args.port,
+                       min_confirmations=args.confirmations,
+                       chain_file=str(path))
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(
+        prog="coin", description="A tiny proof-of-work cryptocurrency"
+    )
+    sub = parser.add_subparsers(dest="command")
+
+    p = sub.add_parser("wallet", help="create or list wallets")
+    p.add_argument("action", choices=["new", "list"])
+    p.add_argument("--name")
+    p.add_argument("--file")
+
+    p = sub.add_parser("send")
+    p.add_argument("sender")
+    p.add_argument("recipient")
+    p.add_argument("amount")
+    p.add_argument("--fee", type=int, default=0)
+    p.add_argument("--file")
+
+    p = sub.add_parser("mine")
+    p.add_argument("--file")
+    p.add_argument("--rpc", help="host:port of a running node's RPC, e.g. 127.0.0.1:8433")
+
+    p = sub.add_parser("balance")
+    p.add_argument("address", nargs="?", default=None)
+    p.add_argument("--file")
+    p.add_argument("--rpc", help="host:port of a running node's RPC, e.g. 127.0.0.1:8433")
+
+    p = sub.add_parser("info")
+    p.add_argument("--file")
+
+    p = sub.add_parser("save")
+    p.add_argument("--file")
+
+    p = sub.add_parser("load")
+    p.add_argument("--file")
+
+    p = sub.add_parser("serve", help="run a P2P node")
+    p.add_argument("--port", type=int, default=8333)
+    p.add_argument("--peer", action="append", help="host:port of a peer")
+    p.add_argument("--rpc-port", type=int, default=8433,
+                   help="RPC port for mine/balance (0 disables)")
+    p.add_argument("--file")
+
+    p = sub.add_parser("pos", help="run the merchant POS server")
+    p.add_argument("--port", type=int, default=8080)
+    p.add_argument("--confirmations", type=int, default=1)
+    p.add_argument("--file")
+
+    return parser
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command is None:
+        parser.print_help()
+        return
+    try:
+        if args.command == "wallet":
+            cmd_wallet(args)
+        elif args.command == "send":
+            cmd_send(args)
+        elif args.command == "mine":
+            cmd_mine(args)
+        elif args.command == "balance":
+            cmd_balance(args)
+        elif args.command == "info":
+            cmd_info(args)
+        elif args.command == "save":
+            cmd_save(args)
+        elif args.command == "load":
+            cmd_load(args)
+        elif args.command == "serve":
+            cmd_serve(args)
+        elif args.command == "pos":
+            cmd_pos(args)
+    except (ValueError, KeyError, FileNotFoundError, OSError, json.JSONDecodeError) as exc:
+        print("error: %s" % exc, file=sys.stderr)
+        sys.exit(1)

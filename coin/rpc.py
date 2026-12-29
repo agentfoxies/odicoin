@@ -1,0 +1,144 @@
+"""Mining/control RPC for a running node.
+
+One JSON request per TCP connection, newline-delimited, e.g.
+    {"method": "mine", "params": {}}
+Response:
+    {"ok": true, "result": ...}   or   {"ok": false, "error": "..."}
+
+Methods:
+  getinfo      -> {height, best_hash, pending, peers, mempool_ttl_seconds}
+  mine         -> mine one block on the node, broadcast it, persist, return block dict
+  getbalance   -> params {"address": ...} -> balance (int)
+  submitrawtx  -> params {"tx": {...}} -> txid; validated against the mempool,
+                  added to pending, and gossiped to peers
+
+This replaces the file watcher for the miner: `python3 -m coin mine
+--rpc 127.0.0.1:8433` talks to the node process directly, so the node is
+the single writer of its chain.
+"""
+import asyncio
+import json
+import logging
+import socket
+
+from .core import Transaction
+
+log = logging.getLogger("rpc")
+
+DEFAULT_RPC_PORT = 8433
+
+
+class RPCServer:
+    def __init__(self, node, host="127.0.0.1", port=DEFAULT_RPC_PORT):
+        self.node = node
+        self.host = host
+        self.port = port
+        self.lock = asyncio.Lock()
+        self.server = None
+
+    async def start(self):
+        self.server = await asyncio.start_server(self._handle, self.host, self.port)
+        log.info("rpc listening on %s:%d", self.host, self.port)
+        return self.server
+
+    async def _handle(self, reader, writer):
+        try:
+            line = await reader.readline()
+            if not line:
+                return
+            try:
+                req = json.loads(line)
+            except json.JSONDecodeError:
+                resp = {"ok": False, "error": "invalid JSON"}
+            else:
+                try:
+                    resp = {"ok": True, "result": await self.dispatch(req)}
+                except (ValueError, KeyError) as e:
+                    resp = {"ok": False, "error": str(e)}
+                except Exception as e:  # keep the server alive on any bug
+                    log.exception("rpc error")
+                    resp = {"ok": False, "error": "%s: %s" % (type(e).__name__, e)}
+            writer.write((json.dumps(resp) + "\n").encode())
+            await writer.drain()
+        except (ConnectionResetError, BrokenPipeError):
+            pass
+        finally:
+            try:
+                writer.close()
+            except Exception:
+                pass
+
+    async def dispatch(self, req):
+        method = req.get("method")
+        params = req.get("params") or {}
+        chain = self.node.chain
+
+        if method == "getinfo":
+            return {
+                "height": len(chain.chain),
+                "best_hash": chain.chain[-1].hash if chain.chain else None,
+                "pending": len(chain.pending),
+                "peers": len(self.node.peers),
+                "mempool_ttl_seconds": chain.mempool_ttl,
+            }
+
+        if method == "mine":
+            async with self.lock:
+                # PoW is CPU-bound: keep it off the event loop thread.
+                block = await asyncio.to_thread(chain.mine)
+                await self.node.broadcast(
+                    {"type": "inv", "kind": "block", "hashes": [block.hash]})
+                self.node._persist()
+                return block.to_dict()
+
+        if method == "getbalance":
+            return chain.get_balance(params["address"])
+
+        if method == "submitrawtx":
+            tx = Transaction.from_dict(params["tx"])
+            tid = tx.txid()
+            async with self.lock:
+                if tid in self.node.seen_tx:
+                    return tid
+                chain.validate_tx(tx, chain.unspent, chain.pending_spent,
+                                  commit=False)
+                self.node.seen_tx.add(tid)
+                self.node.tx_cache[tid] = tx
+                if tx not in chain.pending:
+                    chain.pending.append(tx)
+                    for inp in tx.inputs:
+                        chain.pending_spent.add((inp["txid"], inp["vout"]))
+                    chain._note_pending(tx)
+                await self.node.broadcast(
+                    {"type": "inv", "kind": "tx", "hashes": [tid]})
+                self.node._persist()
+                return tid
+
+        raise ValueError("unknown method: %r" % (method,))
+
+
+# ---------- synchronous client (used by the CLI) ----------
+
+def parse_hostport(text, default_port=DEFAULT_RPC_PORT):
+    host, sep, port = text.rpartition(":")
+    if sep:
+        return host or "127.0.0.1", int(port)
+    return text, default_port
+
+
+def rpc_call(host, port, method, params=None, timeout=120):
+    """One request/response round-trip. Raises ValueError on RPC errors,
+    OSError if the node is unreachable."""
+    req = {"method": method, "params": params or {}}
+    with socket.create_connection((host, port), timeout=timeout) as sock:
+        sock.sendall((json.dumps(req) + "\n").encode())
+        data = b""
+        while not data.endswith(b"\n"):
+            chunk = sock.recv(65536)
+            if not chunk:
+                break
+            data += chunk
+    resp = json.loads(data.decode())
+    if not resp.get("ok"):
+        raise ValueError(resp.get("error", "rpc error"))
+    return resp.get("result")
