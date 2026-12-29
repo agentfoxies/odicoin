@@ -149,11 +149,95 @@ def cmd_serve(args):
 def cmd_pos(args):
     from .payments import InvoiceStore
     from .payment_server import run_payment_server
+    from .crypto import KeyPair
     chain, path = open_chain(args)
-    store = InvoiceStore(path.parent / "invoices.json")
+
+    if args.merchant_address:
+        merchant_wallet = chain.get_wallet(address=args.merchant_address)
+    else:
+        merchant_name = args.merchant or "merchant"
+        try:
+            merchant_wallet = chain.get_wallet(name=merchant_name)
+        except ValueError:
+            merchant_wallet = chain.create_wallet(name=merchant_name)
+            chain.save(path)
+            print("Created merchant wallet: %s" % merchant_wallet.address)
+
+    kp = KeyPair.from_secret(merchant_wallet.secret)
+    merchant_pubkey_hex = kp.pubkey_hex()
+
+    print("Merchant address: %s" % merchant_wallet.address)
+    print("Merchant pubkey:  %s..." % merchant_pubkey_hex[:24])
+    print("HD derivation enabled — each invoice gets a unique address")
+
+    store = InvoiceStore(
+        path.parent / "invoices.json",
+        merchant_address=merchant_wallet.address,
+        merchant_pubkey_hex=merchant_pubkey_hex,
+        hd_state_path=path.parent / "hd_state.json",
+    )
     run_payment_server(chain, store, port=args.port,
                        min_confirmations=args.confirmations,
                        chain_file=str(path))
+
+
+def cmd_sweep(args):
+    """Sweep paid invoice addresses back to the merchant's master wallet."""
+    from .hd import derive_child_private
+    from .payments import InvoiceStore, invoice_status
+    from .crypto import KeyPair
+    from .core import Wallet
+    chain, path = open_chain(args)
+
+    if args.merchant_address:
+        merchant_wallet = chain.get_wallet(address=args.merchant_address)
+    else:
+        merchant_name = args.merchant or "merchant"
+        merchant_wallet = chain.get_wallet(name=merchant_name)
+
+    kp_master = KeyPair.from_secret(merchant_wallet.secret)
+    merchant_pubkey_hex = kp_master.pubkey_hex()
+
+    store = InvoiceStore(
+        path.parent / "invoices.json",
+        merchant_address=merchant_wallet.address,
+        merchant_pubkey_hex=merchant_pubkey_hex,
+        hd_state_path=path.parent / "hd_state.json",
+    )
+
+    swept = 0
+    for inv in store.all():
+        if inv.index is None:
+            continue  # legacy invoice, no HD secret to derive
+        status = invoice_status(chain, inv, min_confirmations=1)
+        if status["status"] != "paid":
+            continue
+        child_secret = derive_child_private(merchant_wallet.secret, inv.index)
+        child_kp = KeyPair.from_secret(child_secret)
+        if child_kp.address() != inv.address:
+            print("WARNING: derivation mismatch for invoice %s" % inv.id)
+            continue
+        balance = chain.get_balance(inv.address)
+        if balance <= args.fee:
+            continue
+        temp_wallet = Wallet(KeyPair.from_secret(child_secret), name="_sweep_" + inv.id[:8])
+        chain.wallets[inv.address] = temp_wallet
+        try:
+            chain.create_transaction(inv.address, merchant_wallet.address,
+                                     balance - args.fee, fee=args.fee)
+            print("Swept %d ODC from invoice %s (index %d)"
+                  % (balance - args.fee, inv.id, inv.index))
+            swept += 1
+        finally:
+            chain.wallets.pop(inv.address, None)
+
+    if swept > 0:
+        print("Mining block to confirm %d sweep(s)..." % swept)
+        chain.mine()
+        chain.save(path)
+        print("Done. Master balance: %d" % chain.get_balance(merchant_wallet.address))
+    else:
+        print("Nothing to sweep.")
 
 
 def build_parser():
@@ -202,6 +286,14 @@ def build_parser():
     p = sub.add_parser("pos", help="run the merchant POS server")
     p.add_argument("--port", type=int, default=8080)
     p.add_argument("--confirmations", type=int, default=1)
+    p.add_argument("--merchant", help="merchant wallet name (default: merchant)")
+    p.add_argument("--merchant-address", help="explicit merchant address")
+    p.add_argument("--file")
+
+    p = sub.add_parser("sweep", help="sweep paid invoice addresses to master wallet")
+    p.add_argument("--merchant", help="merchant wallet name (default: merchant)")
+    p.add_argument("--merchant-address", help="explicit merchant address")
+    p.add_argument("--fee", type=int, default=1)
     p.add_argument("--file")
 
     return parser
@@ -232,6 +324,8 @@ def main(argv=None):
             cmd_serve(args)
         elif args.command == "pos":
             cmd_pos(args)
+        elif args.command == "sweep":
+            cmd_sweep(args)
     except (ValueError, KeyError, FileNotFoundError, OSError, json.JSONDecodeError) as exc:
         print("error: %s" % exc, file=sys.stderr)
         sys.exit(1)
