@@ -1,5 +1,5 @@
 """Payment protocol tests: URI roundtrip, invoice lifecycle, HTTP server."""
-import json, tempfile, threading, urllib.request
+import json, tempfile, threading, time, urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from coin.core import Blockchain
@@ -67,8 +67,65 @@ def test_http_server(chain, store):
     server.shutdown()
 
 
+def test_http_chain_cache(tmp):
+    """The POS must not replay the whole chain on every request; it caches
+    by chain_file mtime and refreshes when a new block is saved."""
+    chain = Blockchain(CONFIG); chain.mine()
+    path = tmp / "cache-chain.json"
+    chain.save(path)
+    store = InvoiceStore(tmp / "cache-invoices.json")
+    server = ThreadingHTTPServer(("127.0.0.1", 0), PaymentHTTPHandler)
+    server.chain = chain
+    server.store = store
+    server.chain_file = str(path)
+    server.min_confirmations = 1
+    server.chain_cache = None
+    server.chain_cache_key = None
+    server.chain_lock = threading.Lock()
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{port}"
+
+    # The static POS page must not trigger a chain load.
+    with urllib.request.urlopen(base + "/") as r:
+        assert "Odicoin POS" in r.read().decode()
+    assert server.chain_cache_key is None
+
+    req = urllib.request.Request(base + "/invoices",
+        data=json.dumps({"amount": 7}).encode(),
+        headers={"Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(req) as r:
+        created = json.loads(r.read())
+    inv = store.get(created["id"])
+
+    # First status check loads and caches the file chain.
+    with urllib.request.urlopen(base + "/invoices/" + created["id"]) as r:
+        assert json.loads(r.read())["status"] == "pending"
+    first_key = server.chain_cache_key
+    assert first_key is not None
+    cached_obj = server.chain_cache
+    with urllib.request.urlopen(base + "/invoices/" + created["id"]) as r:
+        assert json.loads(r.read())["status"] == "pending"
+    assert server.chain_cache is cached_obj, "unchanged file should use cache"
+
+    # A new block on disk invalidates the cache and marks the invoice paid.
+    time.sleep(0.02)
+    chain.create_transaction(chain.get_wallet(name="miner").address,
+                             inv.address, 7, fee=1)
+    chain.mine()
+    chain.save(path)
+    with urllib.request.urlopen(base + "/invoices/" + created["id"]) as r:
+        assert json.loads(r.read())["status"] == "paid"
+    assert server.chain_cache_key != first_key
+    assert server.chain_cache is not cached_obj
+    server.shutdown()
+    server.server_close()
+    print("OK: POS caches chain by file mtime and refreshes on new blocks")
+
+
 if __name__ == "__main__":
     test_uri()
     chain, store, inv = test_invoice_lifecycle()
     test_http_server(chain, store)
+    test_http_chain_cache(Path(tempfile.mkdtemp()))
     print("\nAll payment tests passed")

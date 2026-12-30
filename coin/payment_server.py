@@ -1,6 +1,7 @@
 """HTTP server: invoice API + minimal POS page (stdlib only)."""
 
 import json
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
@@ -63,31 +64,50 @@ class PaymentHTTPHandler(BaseHTTPRequestHandler):
         pass
 
     def _chain(self):
+        """Return the chain from chain_file, re-reading only when the file
+        changed. Replaying a large chain takes several seconds, and the POS
+        polls every 2 seconds."""
         cf = getattr(self.server, "chain_file", None)
-        if cf:
-            p = Path(cf)
-            if p.exists():
-                try:
-                    from .core import Blockchain
-                    return Blockchain.from_dict(json.loads(p.read_text()))
-                except (json.JSONDecodeError, OSError, ValueError):
-                    pass
-        return self.server.chain
+        if not cf:
+            return self.server.chain
+        p = Path(cf)
+        try:
+            st = p.stat()
+        except OSError:
+            return getattr(self.server, "chain_cache", None) or self.server.chain
+        key = (st.st_mtime_ns, st.st_size)
+        cached = getattr(self.server, "chain_cache", None)
+        if cached is not None and key == getattr(self.server, "chain_cache_key", None):
+            return cached
+        with self.server.chain_lock:
+            cached = getattr(self.server, "chain_cache", None)
+            if cached is not None and key == getattr(self.server, "chain_cache_key", None):
+                return cached
+            try:
+                from .core import Blockchain
+                fresh = Blockchain.from_dict(json.loads(p.read_text()))
+            except (json.JSONDecodeError, OSError, ValueError):
+                return cached or self.server.chain
+            self.server.chain_cache = fresh
+            self.server.chain_cache_key = key
+            return fresh
 
     def _send(self, status, body, ctype="application/json"):
         if isinstance(body, (dict, list)):
             body = json.dumps(body).encode()
         elif isinstance(body, str):
             body = body.encode()
-        self.send_response(status)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def do_GET(self):
         path = urlparse(self.path).path
-        chain = self._chain()
         if path in ("/", "/pos"):
             return self._send(200, POS_HTML, "text/html; charset=utf-8")
         if path.startswith("/invoices/"):
@@ -95,8 +115,9 @@ class PaymentHTTPHandler(BaseHTTPRequestHandler):
             if inv is None:
                 return self._send(404, {"error": "not found"})
             return self._send(200, invoice_status(
-                chain, inv, self.server.min_confirmations))
+                self._chain(), inv, self.server.min_confirmations))
         if path == "/invoices":
+            chain = self._chain()
             return self._send(200, {"invoices": [
                 invoice_status(chain, inv, self.server.min_confirmations)
                 for inv in self.server.store.all()]})
@@ -139,6 +160,9 @@ def run_payment_server(chain, store, port=8080, min_confirmations=1, chain_file=
     server.store = store
     server.min_confirmations = min_confirmations
     server.chain_file = chain_file
+    server.chain_cache = None
+    server.chain_cache_key = None
+    server.chain_lock = threading.Lock()
     print(f"Odicoin POS on http://0.0.0.0:{port}  (ctrl-c to stop)")
     try:
         server.serve_forever()
