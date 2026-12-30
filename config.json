@@ -10,7 +10,7 @@
   "genesis_address": "odc_genesis",
   "genesis_timestamp": 1700000000,
   "mempool_ttl_seconds": 86400,
-  "block_max_bytes": 4000,
+  "block_max_bytes": 200000,
   "mempool_max_txs": 500,
   "halving_interval": 210000
 }

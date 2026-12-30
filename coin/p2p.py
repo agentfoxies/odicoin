@@ -201,9 +201,14 @@ class Node:
                 break
             need_blocks.append(h)
             prev_hash = h["hash"]
-        # request bodies in batches
+        peer._sync_target = need_blocks[-1]["hash"] if need_blocks else None
+        # request bodies
         for h in need_blocks[:2000]:
             await peer.send({"type": "getdata", "kind": "block", "hash": h["hash"]})
+        # if all headers were already known but peer is ahead, keep going
+        if not need_blocks and peer.height > len(self.chain.chain):
+            locator = [b.hash for b in self.chain.chain[-10:]]
+            await peer.send({"type": "getheaders", "locator": locator, "max": 2000})
 
     async def _on_inv(self, peer, msg):
         kind = msg.get("kind", "block")
@@ -262,11 +267,11 @@ class Node:
             )
             await self._drain_orphans()
             self._persist()
-            # continue header sync if still behind
+            # continue header sync when we finished the current batch
             if peer.height > len(self.chain.chain):
-                last = getattr(peer, '_last_getheaders_at', -1)
-                if len(self.chain.chain) - last >= 200:
-                    peer._last_getheaders_at = len(self.chain.chain)
+                target = getattr(peer, "_sync_target", None)
+                if target is None or block.hash == target or target in self.chain.blocks_by_hash:
+                    peer._sync_target = None
                     locator = [b.hash for b in self.chain.chain[-10:]]
                     await peer.send({"type": "getheaders",
                                      "locator": locator, "max": 2000})
