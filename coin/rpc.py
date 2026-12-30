@@ -103,6 +103,30 @@ class RPCServer:
         if method == "getbalance":
             return chain.get_balance(params["address"])
 
+        if method == "listwallets":
+            return [{"name": w.name, "address": w.address}
+                    for w in chain.wallets.values()]
+
+        if method == "createwallet":
+            async with self.lock:
+                name = str(params.get("name") or "").strip()
+                if len(name) > 40:
+                    raise ValueError("wallet name is too long (max 40 characters)")
+                if name:
+                    if any(w.name == name for w in chain.wallets.values()):
+                        raise ValueError("a wallet named %r already exists" % name)
+                else:
+                    i = 1
+                    while any(w.name == "wallet%d" % i
+                              for w in chain.wallets.values()):
+                        i += 1
+                    name = "wallet%d" % i
+                wallet = chain.create_wallet(name=name)
+                # The node is the single writer of blockchain.json, so a
+                # wallet created through RPC is saved by the node itself.
+                self.node._persist()
+                return {"name": wallet.name, "address": wallet.address}
+
         if method == "submitrawtx":
             tx = Transaction.from_dict(params["tx"])
             tid = tx.txid()

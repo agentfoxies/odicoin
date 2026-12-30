@@ -188,7 +188,10 @@ Keep the node running and start the web dashboard in another terminal:
 Open **http://127.0.0.1:8080/** (or `http://<your-LAN-IP>:8080/` from a
 phone on the same Wi-Fi). The page has four tabs:
 
-- **Wallet** — total confirmed balance and each wallet's balance/address.
+- **Wallet** — total confirmed balance, each wallet's balance/address, and
+  **Create a new wallet** (name optional) so a new user can make an account
+  right in the browser — no terminal step needed. The node saves the new
+  wallet into that user's own `blockchain.json` via RPC.
 - **Send** — pick a wallet, enter recipient `odc_...` address, amount and fee.
 - **Receive** — pick a wallet and copy its address / `odc:` URI.
 - **Merchant** — create invoices (unique HD address per invoice, live
@@ -212,9 +215,37 @@ derivation state live in `invoices.json` and `hd_state.json` next to
 `blockchain.json` — back them up together with `blockchain.json`.
 
 JSON API (used by the page): `GET /api/state`, `POST /api/send`
-(`{sender, recipient, amount, fee}`), `POST /api/mine`,
-`POST /api/sweep` (`{fee}`), `GET /invoices`, `POST /invoices`
-(`{amount, label, memo}`), `GET /invoices/<id>`.
+(`{sender, recipient, amount, fee}`), `POST /api/wallet` (`{name}`, name
+optional), `POST /api/mine`, `POST /api/sweep` (`{fee}`), `GET /invoices`,
+`POST /invoices` (`{amount, label, memo}`), `GET /invoices/<id>`.
+Node RPC also has `listwallets` and `createwallet` (`{name}`).
+
+### Inviting other people
+
+Anyone can join by running their own node that dials the Mac's onion seed
+(the Windows launcher already has that seed built in) and opening their own
+dashboard:
+
+1. Install Python 3 (`python -m pip install ecdsa`) and git.
+2. Get the code and the Windows launchers:
+   `git clone https://github.com/agentfoxies/odicoin.git %USERPROFILE%\odicoin`,
+   then unzip `Odicoin-Windows.zip` into that folder.
+3. Double-click `Odicoin.exe`, wait for the first sync over Tor (can take a
+   few minutes for the full chain), then open `http://127.0.0.1:8080/`.
+4. **Wallet tab → Create wallet** (give it a name) → copy the new address.
+   That is their account. They can also mine by clicking **Mine block**
+   (rewards go to their wallet named `miner`, which they can create too).
+5. Someone who already has ODC sends coins to that address, mines a block,
+   and the balance appears.
+
+Each person's wallets and keys live only in their own `blockchain.json`.
+**Never share `blockchain.json`** (or a backup of it) — it holds private keys
+for every wallet on that machine. Share addresses / `odc:` URIs or the code
+and launchers instead.
+
+Everyone depends on the Mac seed being online with Tor running (it is the
+single entry point), so for a real multi-person network add more seeds and
+automatic peer discovery first.
 
 ## Quickstart
 

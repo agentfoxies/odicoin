@@ -200,6 +200,28 @@ def test_web_dashboard(tmp):
         assert by_addr[merchant_addr]["balance"] == 0
         print("OK: /api/state reports node info and wallet balances")
 
+        # create a wallet from the website (RPC createwallet saves it)
+        status, w = http_json(base + "/api/wallet", {"name": "alice"})
+        assert status == 201 and w["name"] == "alice", w
+        assert w["address"].startswith("odc_"), w
+        alice_addr = w["address"]
+        assert "secret" not in w, "web API must not expose the private key"
+        status, st = http_json(base + "/api/state")
+        by_addr = {x["address"]: x for x in st["wallets"]}
+        assert by_addr[alice_addr]["name"] == "alice", by_addr
+        assert by_addr[alice_addr]["balance"] == 0, by_addr
+        saved = json.loads(chain_path.read_text())
+        assert any(x["address"] == alice_addr and x["name"] == "alice"
+                   for x in saved["wallets"]), "wallet not persisted by node"
+        status, err = http_json(base + "/api/wallet", {"name": "alice"})
+        assert status == 400 and "already exists" in err["error"], err
+        status, auto = http_json(base + "/api/wallet", {})
+        assert status == 201 and auto["name"] == "wallet1", auto
+        assert auto["address"] != alice_addr
+        status, err = http_json(base + "/api/wallet", {"name": "x" * 41})
+        assert status == 400 and "too long" in err["error"], err
+        print("OK: POST /api/wallet creates, persists and auto-names wallets")
+
         status, inv = http_json(base + "/invoices",
                                 {"amount": 10, "label": "Test"})
         assert status == 201 and inv["amount"] == 10

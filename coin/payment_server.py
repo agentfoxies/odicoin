@@ -98,6 +98,18 @@ WEB_HTML = r"""<!DOCTYPE html>
   <div class="muted small">Total confirmed balance</div>
   <div class="balance"><span id="total-balance">-</span> <span class="muted small">ODC</span></div>
  </div>
+ <div class="card">
+  <h2>Create a new wallet</h2>
+  <p class="muted small" style="margin-top:0">A wallet is your account: an address to receive ODC and the key to spend it. It is stored only in your own blockchain.json - back that file up.</p>
+  <div class="row">
+   <div style="flex:1;min-width:160px">
+    <label for="new-wallet-name">Wallet name (optional)</label>
+    <input id="new-wallet-name" maxlength="40" placeholder="e.g. alice" onkeydown="if(event.key==='Enter')createWallet()">
+   </div>
+   <button id="new-wallet-btn" onclick="createWallet()" style="align-self:flex-end">Create wallet</button>
+  </div>
+  <div id="wallet-msg" class="msg"></div>
+ </div>
  <div id="wallets"></div>
 </section>
 
@@ -217,7 +229,7 @@ async function refreshState() {
 
   const box = $('wallets');
   if (!wallets.length) {
-    box.innerHTML = '<div class="card muted">No wallets in blockchain.json.</div>';
+    box.innerHTML = '<div class="card muted">No wallets yet - create one above.</div>';
   } else {
     box.innerHTML = wallets.map((w) => `
       <div class="card wallet-card">
@@ -280,6 +292,25 @@ async function copyText(text, btn) {
       setTimeout(() => { btn.textContent = old; }, 1200);
     }
   } catch (e) { alert('Copy failed: ' + e); }
+}
+
+async function createWallet() {
+  const btn = $('new-wallet-btn');
+  const name = $('new-wallet-name').value.trim();
+  btn.disabled = true;
+  hideMsg('wallet-msg');
+  try {
+    const w = await api('/api/wallet', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({name: name})});
+    $('new-wallet-name').value = '';
+    await refreshState();
+    showMsg('wallet-msg', 'Created wallet "' + (w.name || 'wallet') +
+      '": ' + w.address, 'ok');
+  } catch (e) {
+    showMsg('wallet-msg', e.message, 'err');
+  }
+  btn.disabled = false;
 }
 
 async function sendTx() {
@@ -588,6 +619,8 @@ class PaymentHTTPHandler(BaseHTTPRequestHandler):
                 return self._send(201, self._create_invoice(data))
             if path == "/api/send":
                 return self._send(200, self._api_send(data))
+            if path == "/api/wallet":
+                return self._send(201, self._api_create_wallet(data))
             if path == "/api/mine":
                 return self._send(200, self._api_mine())
             if path == "/api/sweep":
@@ -612,6 +645,18 @@ class PaymentHTTPHandler(BaseHTTPRequestHandler):
             online = True
         except Exception as e:
             error = str(e) or type(e).__name__
+        if online:
+            # Ask the node for its current wallets so wallets created while
+            # the web process is running show up without a restart. Older
+            # nodes without listwallets keep the startup list.
+            try:
+                rows = self._rpc("listwallets", timeout=3)
+                if isinstance(rows, list):
+                    srv.wallet_list = [
+                        {"name": r.get("name"), "address": r["address"]}
+                        for r in rows if r.get("address")]
+            except Exception:
+                pass
         wallets = []
         for w in srv.wallet_list:
             bal = None
@@ -632,6 +677,19 @@ class PaymentHTTPHandler(BaseHTTPRequestHandler):
         return {"online": online, "info": info, "error": error,
                 "wallets": wallets, "merchant_address": srv.merchant_address,
                 "min_confirmations": srv.min_confirmations}
+
+    def _api_create_wallet(self, data):
+        name = str(data.get("name") or "").strip()
+        result = self._rpc("createwallet", {"name": name}, timeout=15)
+        try:
+            rows = self._rpc("listwallets", timeout=5)
+            if isinstance(rows, list):
+                self.server.wallet_list = [
+                    {"name": r.get("name"), "address": r["address"]}
+                    for r in rows if r.get("address")]
+        except Exception:
+            pass
+        return result
 
     def _api_send(self, data):
         srv = self.server

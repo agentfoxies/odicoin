@@ -37,6 +37,13 @@ Logs:
   <odicoin folder>\.run\web.log
   <odicoin folder>\.run\tor.log
 
+New account:
+  Open the dashboard -> Wallet tab -> "Create wallet" (name optional).
+  The new wallet's address is your account; copy it and share it to
+  receive ODC. Wallets are stored only in your own blockchain.json -
+  back that file up and never share it (it contains private keys).
+
 Top bar of the dashboard should show "1 peer" when connected to the Mac.
-If it shows 0 peers, run Stop Odicoin.exe, then Odicoin.exe again so the
-node reconnects to the Mac. The Mac must be running first.
+If it shows 0 peers, wait up to a minute (the node retries the seed every
+15 seconds). If it still shows 0 peers, run Stop Odicoin.exe, then
+Odicoin.exe again. The Mac must be running first.

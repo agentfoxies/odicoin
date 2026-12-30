@@ -67,6 +67,8 @@ Odicoin for macOS
    the page.
 4. Double-click "Stop Odicoin" to stop the node and dashboard. Tor keeps
    running.
+5. In the dashboard, Wallet tab -> "Create wallet" makes a new account
+   (stored only in your own blockchain.json - back it up).
 
 The app is ad-hoc signed (not notarized). The first time you open a copy
 that came from a download, right-click it and choose Open.
