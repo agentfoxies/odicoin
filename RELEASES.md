@@ -1,46 +1,48 @@
-# Releases / Desktop packaging (native Qt)
+# Odicoin Releases
 
-This repo now includes a native PyQt6 desktop GUI (`python3 -m coin gui`).
+Native PyQt6 desktop app (no embedded webview). The HTTP dashboard remains available for browser/scripting use.
 
-## What is implemented in source
+## Artifacts (target)
 
-- Native Qt main window (Overview/Send/Receive/Transactions/Mining tabs)
-- RPC client + background workers for mine/send
-- QR receive address
-- Existing HTTP dashboard remains available (`python3 -m coin web`)
-- P2P encryption, wallet encryption, reconnect/PEX, oversized-tx protection
+- `Odicoin-Seed-macOS-<ver>.dmg` — Seed node (runs Tor hidden service)
+- `Odicoin-Wallet-macOS-<ver>.dmg` — Wallet/mining node (no Tor hidden service required)
+- `Odicoin-Seed-Setup-<ver>.exe` — Windows seed node
+- `Odicoin-Wallet-Setup-<ver>.exe` — Windows wallet
+- `SHA256SUMS.txt`
 
-## Packaging target (spec)
+## Install
 
-Four installers:
-- `Odicoin-Seed-macOS.dmg`
-- `Odicoin-Wallet-macOS.dmg`
-- `Odicoin-Seed-Windows-Setup.exe`
-- `Odicoin-Wallet-Windows-Setup.exe`
+### macOS
+1. Download the `.dmg` for your mode.
+2. Open it and drag `Odicoin` to Applications.
+3. First launch on unsigned builds: right-click app → **Open** (Gatekeeper).
 
-Bundle target: Python + coin code + PyQt6 + qrcode/pillow (+ Tor for Seed).  
-Expected size: ~40-60 MB (native Qt, no WebEngine).
+### Windows
+1. Download the `Setup.exe` for your mode.
+2. Run installer (per-user, no admin required).
+3. Launch Odicoin from Start Menu/Desktop.
 
-## Build (scaffold / manual)
+## First run
 
-macOS (developer machine):
+- Data dir: `~/Library/Application Support/Odicoin/` (macOS), `%APPDATA%\Odicoin\` (Windows), `~/.local/share/odicoin/` (Linux).
+- Wizard can import an existing `blockchain.json`, set an optional wallet password, and prepares mode defaults.
+- Seed mode: Tor hidden service is created; onion address appears after Tor starts.
+- Wallet mode: connects to seeds from `SEEDS.md`/`seeds.txt`.
+
+## Build from source (developers)
+
 ```bash
-python3 -m pip install pyinstaller PyQt6 qrcode[pil] pillow
-pyinstaller --noconfirm --windowed --name Odicoin \
-  --collect-all PyQt6 --collect-all qrcode \
-  -m coin.gui.app
+python3 -m pip install -e '.[gui]' pyinstaller
+# macOS
+bash build/build_macos.sh v0.1.0
+# Windows
+powershell -ExecutionPolicy Bypass -File build/build_windows.ps1 -Version v0.1.0
 ```
 
-Windows (developer machine):
-```powershell
-py -m pip install pyinstaller PyQt6 qrcode[pil] pillow
-pyinstaller --noconfirm --windowed --name Odicoin --collect-all PyQt6 --collect-all qrcode -m coin.gui.app
-```
-
-Then package with `create-dmg` (macOS) / Inno Setup (Windows) and include Tor binaries for Seed builds.
+CI workflow: `.github/workflows/release.yml` builds on tag push (`v*`) and publishes artifacts + checksums.
 
 ## Notes
 
-- Installers were not built in this environment (no PyInstaller/CI build run here). Source + tests are ready.
-- Do not bundle `blockchain.json` / wallet secrets.
-- Keep the HTTP dashboard for scripting/browser use: "Open Web Dashboard" in Help.
+- Native Qt (no QtWebEngine) for smaller bundle and faster launch.
+- Do not bundle or share `blockchain.json` / wallet secrets.
+- Local RPC/web remain local interfaces; do not expose publicly.
