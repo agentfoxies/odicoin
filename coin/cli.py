@@ -107,6 +107,33 @@ def cmd_wallet(args):
         print("Decrypted %d wallet(s) in %s" % (changed, path))
         return
 
+    if args.action == "change-password":
+        path = Path(getattr(args, "file", None) or default_chain_path())
+        if not path.exists():
+            raise SystemExit("no chain file found: %s" % path)
+        data = json.loads(path.read_text())
+        wallets = data.get("wallets", [])
+        if not any(is_encrypted(w.get("secret", "")) for w in wallets):
+            raise SystemExit("wallets are not encrypted; run `coin wallet encrypt` first")
+        old_pw = _wallet_password_from_args(args) or _prompt_password(confirm=False)
+        # new password prompt
+        new_pw = getpass.getpass("New wallet password: ")
+        if not new_pw:
+            raise SystemExit("password cannot be empty")
+        new_pw2 = getpass.getpass("Confirm new wallet password: ")
+        if new_pw != new_pw2:
+            raise SystemExit("passwords do not match")
+        changed = 0
+        for w in wallets:
+            sec = w.get("secret", "")
+            if is_encrypted(sec):
+                plain = decrypt_secret(sec, password=old_pw)
+                w["secret"] = encrypt_secret(plain, new_pw)
+                changed += 1
+        path.write_text(json.dumps(data, indent=2))
+        print("Changed password for %d encrypted wallet(s) in %s" % (changed, path))
+        return
+
     chain, path = open_chain(args)
     if args.action == "new":
         wallet = chain.create_wallet(name=args.name)
@@ -398,8 +425,8 @@ def build_parser():
     )
     sub = parser.add_subparsers(dest="command")
 
-    p = sub.add_parser("wallet", help="create/list/encrypt/decrypt wallets")
-    p.add_argument("action", choices=["new", "list", "encrypt", "decrypt"])
+    p = sub.add_parser("wallet", help="create/list/encrypt/decrypt/change-password wallets")
+    p.add_argument("action", choices=["new", "list", "encrypt", "decrypt", "change-password"])
     p.add_argument("--name")
     p.add_argument("--wallet-password-file", help="file containing wallet password")
     p.add_argument("--file")

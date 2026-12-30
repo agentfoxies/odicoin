@@ -99,7 +99,7 @@ class MainWindow(QMainWindow):
 
     def _wire_signals(self):
         self.overview_tab.wallet_changed.connect(self.on_wallet_changed)
-        self.overview_tab.request_mine.connect(self.mining_tab.mine_once)
+        self.overview_tab.request_mine.connect(self.mining_tab.toggle_mining)
         self.send_tab.tx_sent.connect(self.refresh_state)
         self.mining_tab.block_mined.connect(self.refresh_state)
 
@@ -144,10 +144,40 @@ class MainWindow(QMainWindow):
         self.mining_tab.update_state(self.state)
 
     def show_encrypt_info(self):
-        QMessageBox.information(self, "Encrypt Wallet",
-            "Use the CLI for wallet encryption in this prototype:\n\n"
-            "  python3 -m coin wallet encrypt\n\n"
-            "Then start with --wallet-password-file / ODC_WALLET_PASSWORD.")
+        from PyQt6.QtWidgets import QInputDialog, QLineEdit
+        pw, ok = QInputDialog.getText(self, "Encrypt Wallet", "New wallet password:", QLineEdit.EchoMode.Password)
+        if not ok or not pw:
+            return
+        pw2, ok = QInputDialog.getText(self, "Encrypt Wallet", "Confirm password:", QLineEdit.EchoMode.Password)
+        if not ok or pw != pw2:
+            QMessageBox.warning(self, "Encrypt Wallet", "Passwords did not match.")
+            return
+        # File-based encryption (safe when node is stopped).
+        path = None
+        # Try common locations
+        from pathlib import Path
+        for cand in [Path.cwd() / "blockchain.json", Path.home() / "crypto-coin" / "blockchain.json", Path.home() / "odicoin" / "blockchain.json"]:
+            if cand.exists():
+                path = cand
+                break
+        if path is None:
+            QMessageBox.warning(self, "Encrypt Wallet", "Could not find blockchain.json. Stop node and run: python3 -m coin wallet encrypt")
+            return
+        try:
+            import json
+            from ..wallet_crypto import encrypt_secret, is_encrypted
+            data = json.loads(path.read_text())
+            wallets = data.get("wallets", [])
+            changed = 0
+            for w in wallets:
+                sec = w.get("secret", "")
+                if sec and not is_encrypted(sec):
+                    w["secret"] = encrypt_secret(sec, pw)
+                    changed += 1
+            path.write_text(json.dumps(data, indent=2))
+            QMessageBox.information(self, "Encrypted", f"Encrypted {changed} wallet(s) in {path}.\n\nIf the node is running, restart it with --wallet-password-file or ODC_WALLET_PASSWORD.")
+        except Exception as e:
+            QMessageBox.warning(self, "Encrypt failed", str(e))
 
     def open_web_dashboard(self):
         import webbrowser

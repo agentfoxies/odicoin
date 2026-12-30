@@ -222,12 +222,28 @@ class RPCServer:
                 })
             return peers
 
+        if method == "listunspent":
+            address = params.get("address")
+            if not address:
+                raise ValueError("address is required")
+            utxos = []
+            for (txid, vout) in chain.address_index.get(address, ()):
+                if (txid, vout) in chain.pending_spent:
+                    continue
+                outs = chain.unspent.get(txid)
+                if not outs or vout >= len(outs) or outs[vout] is None:
+                    continue
+                utxos.append({"txid": txid, "vout": vout, "value": outs[vout]["value"], "address": address})
+            utxos.sort(key=lambda x: (-x["value"], x["txid"], x["vout"]))
+            return utxos
+
         if method == "listtransactions":
             # Simple wallet-aware tx listing for GUI. Scans recent chain blocks
             # and pending txs. Not a full index; capped for responsiveness.
             address = params.get("address")
             limit = int(params.get("limit", 200))
             limit = max(1, min(limit, 1000))
+            offset = max(0, int(params.get("offset", 0)))
             addresses = set()
             if address:
                 addresses.add(address)
@@ -284,7 +300,7 @@ class RPCServer:
                         rows.append(row)
                         if len(rows) >= limit:
                             return rows
-            return rows[:limit]
+            return rows[offset:offset + limit]
 
         raise ValueError("unknown method: %r" % (method,))
 

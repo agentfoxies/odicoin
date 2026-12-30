@@ -52,7 +52,7 @@ class OverviewTab(QWidget):
         right.addLayout(addr_row)
 
         mine_row = QHBoxLayout()
-        self.mine_btn = QPushButton("Mine one block")
+        self.mine_btn = QPushButton("Start/Stop Mining")
         self.mine_btn.clicked.connect(self.request_mine.emit)
         self.create_btn = QPushButton("Create wallet")
         self.create_btn.clicked.connect(self.prompt_create_wallet)

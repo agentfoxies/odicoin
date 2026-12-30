@@ -17,6 +17,7 @@ class MiningTab(QWidget):
         self.rpc = rpc
         self.main_window = main_window
         self._mining = False
+        self._continuous = False
         self._session_blocks = 0
         self._session_reward = 0
         self._build()
@@ -35,13 +36,16 @@ class MiningTab(QWidget):
         v.addWidget(self.session_label)
 
         row = QHBoxLayout()
-        self.mine_btn = QPushButton("Mine one block")
-        self.mine_btn.clicked.connect(self.mine_once)
-        row.addWidget(self.mine_btn)
+        self.toggle_btn = QPushButton("Start Mining")
+        self.toggle_btn.clicked.connect(self.toggle_mining)
+        self.mine_once_btn = QPushButton("Mine one block")
+        self.mine_once_btn.clicked.connect(self.mine_once)
+        row.addWidget(self.toggle_btn)
+        row.addWidget(self.mine_once_btn)
         row.addStretch(1)
         v.addLayout(row)
 
-        note = QLabel("Mining is single-flight: if a block is already being mined, you'll get a clear 'try again' message. The dashboard stays responsive while mining.")
+        note = QLabel("Mining is single-flight on the node. Continuous mode mines the next block after each one finishes. Stop cancels after the in-flight block completes.")
         note.setWordWrap(True)
         note.setStyleSheet("color:#666;")
         v.addWidget(note)
@@ -56,17 +60,37 @@ class MiningTab(QWidget):
     def update_state(self, state):
         info = (state or {}).get("info") or {}
         mining = bool(info.get("mining"))
-        self.status_label.setText("Mining: active" if mining else "Mining: idle")
         height = info.get("height")
+        if self._continuous:
+            self.status_label.setText(f"Mining: ON (continuous){' — block #' + str(height) if height is not None else ''}")
+        else:
+            self.status_label.setText("Mining: active" if mining else "Mining: idle")
         if height is not None:
             self.reward_label.setText(f"Chain height: {height} | Block reward: 50 ODC (plus fees)")
+
+    def toggle_mining(self):
+        if self._continuous:
+            self._continuous = False
+            self.toggle_btn.setText("Start Mining")
+            self.status_label.setText("Mining: stopping after current block..." if self._mining else "Mining: idle")
+            return
+        self._continuous = True
+        self.toggle_btn.setText("Stop Mining")
+        self.status_label.setText("Mining: ON (continuous)")
+        if not self._mining:
+            self._start_mine()
 
     def mine_once(self):
         if self._mining:
             return
+        self._start_mine()
+
+    def _start_mine(self):
+        if self._mining:
+            return
         self._mining = True
-        self.mine_btn.setEnabled(False)
-        self.mine_btn.setText("Mining...")
+        self.mine_once_btn.setEnabled(False)
+        self.toggle_btn.setText("Stop Mining" if self._continuous else "Start Mining")
         worker = Worker(self.rpc.mine)
         worker.signals.result.connect(self._mined)
         worker.signals.error.connect(self._mine_err)
@@ -75,7 +99,10 @@ class MiningTab(QWidget):
 
     def _mined(self, block):
         if isinstance(block, dict) and block.get("mining"):
-            QMessageBox.information(self, "Mining", block.get("message") or "A block is already being mined.")
+            # node busy; try again shortly if continuous
+            if self._continuous:
+                from PyQt6.QtCore import QTimer
+                QTimer.singleShot(1000, self._maybe_continue)
             return
         height = block.get("index")
         bh = block.get("hash", "")
@@ -83,13 +110,23 @@ class MiningTab(QWidget):
         self._session_blocks += 1
         self._session_reward += reward
         self.session_label.setText(f"Session: {self._session_blocks} blocks, {self._session_reward} ODC (est.)")
-        self.recent.insertItem(0, f"Block {height}  {bh[:20]}...")
+        self.recent.insertItem(0, f"Block {height}  {str(bh)[:20]}...")
         self.block_mined.emit(block)
 
     def _mine_err(self, err):
+        # show but keep continuous mode decision to user? stop on hard error.
+        self._continuous = False
+        self.toggle_btn.setText("Start Mining")
         QMessageBox.warning(self, "Mine failed", err)
 
     def _mine_done(self):
         self._mining = False
-        self.mine_btn.setEnabled(True)
-        self.mine_btn.setText("Mine one block")
+        self.mine_once_btn.setEnabled(True)
+        if self._continuous:
+            self._maybe_continue()
+        else:
+            self.toggle_btn.setText("Start Mining")
+
+    def _maybe_continue(self):
+        if self._continuous and not self._mining:
+            self._start_mine()

@@ -1,5 +1,11 @@
 # Run an Odicoin node
 
+## Prefer not to use the terminal?
+
+Use the Odicoin Desktop installer (Wallet or Seed mode) from [GitHub Releases](https://github.com/agentfoxies/odicoin/releases). See [RELEASES.md](RELEASES.md).
+
+## Terminal setup
+
 Requirements: **Python 3** + `ecdsa` + **Tor** (for `.onion` seed peers).
 
 ```bash

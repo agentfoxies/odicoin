@@ -141,12 +141,43 @@ class SendTab(QWidget):
             return
 
         self.send_btn.setEnabled(False)
-        self.status.setText("Sending...")
-        worker = Worker(self.rpc.send, sender, recipient, amount, fee)
+        self.status.setText("Checking / sending...")
+        worker = Worker(self._send_with_preflight, sender, recipient, amount, fee)
         worker.signals.result.connect(self._sent_ok)
         worker.signals.error.connect(self._sent_err)
         worker.signals.finished.connect(lambda: self.send_btn.setEnabled(True))
         self.main_window.pool.start(worker)
+
+    def _send_with_preflight(self, sender, recipient, amount, fee):
+        # Best-effort local size preflight using node UTXOs.
+        try:
+            utxos = self.rpc.call("listunspent", {"address": sender}, timeout=10)
+            needed = amount + fee
+            selected = []
+            total = 0
+            for u in utxos:
+                selected.append(u)
+                total += int(u.get("value", 0))
+                if total >= needed:
+                    break
+            if total >= needed:
+                # inputs + recipient output + maybe change
+                n_inputs = len(selected)
+                n_outputs = 2 if total > needed else 1
+                est_bytes = 10 + 148 * n_inputs + 34 * n_outputs
+                # conservative block cap (matches config default; node enforces real one)
+                block_max = 200000
+                if est_bytes > block_max - 100:
+                    raise ValueError(
+                        f"This transaction needs ~{n_inputs} inputs (~{est_bytes} bytes). "
+                        f"Block limit is {block_max} bytes. Reduce the amount or send in smaller chunks."
+                    )
+        except ValueError:
+            raise
+        except Exception:
+            # Preflight is best-effort; node will still validate.
+            pass
+        return self.rpc.send(sender, recipient, amount, fee)
 
     def _sent_ok(self, res):
         txid = res.get("txid")

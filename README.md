@@ -2,6 +2,12 @@
 
 **A tiny, mineable, peer-to-peer cryptocurrency you can actually run.**
 
+## Download
+
+Desktop installers (Seed/Wallet, macOS/Windows) are published on [GitHub Releases](https://github.com/agentfoxies/odicoin/releases) when tagged. See [RELEASES.md](RELEASES.md) for install/first-run notes.
+
+Prefer terminal/source? See [RUN-A-NODE.md](RUN-A-NODE.md).
+
 Odicoin is a Bitcoin-shaped proof-of-work coin written in plain Python. It has its own chain, signed transactions, P2P sync over Tor, a local wallet/dashboard, and a real (but small) network. It is a working prototype — not a production financial system.
 
 > **Status:** experimental / prototype. Do not use it for money you cannot afford to lose.
