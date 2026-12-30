@@ -1,286 +1,190 @@
-# Odicoin — a tiny proof-of-work cryptocurrency (Bitcoin-style)
+# Odicoin (ODC)
 
-A minimal cryptocurrency engine modeled on Bitcoin. It uses only the Python
-standard library plus the [`ecdsa`](https://pypi.org/project/ecdsa/) package
-for keys and signatures.
+**A tiny, mineable, peer-to-peer cryptocurrency you can actually run.**
 
-**Real-world trades:** see [TRADES.md](TRADES.md).
+Odicoin is a Bitcoin-shaped proof-of-work coin written in plain Python. It has its own chain, signed transactions, P2P sync over Tor, a local wallet/dashboard, and a real (but small) network. It is a working prototype — not a production financial system.
 
-It implements:
+> **Status:** experimental / prototype. Do not use it for money you cannot afford to lose.
 
-- **Target-based proof of work**: a block hash is valid if `int(hash, 16) < target`
-- **ECDSA keypairs**: wallet addresses are `odc_...` addresses derived from the
-  public key (hash160 + base58); secrets are ECDSA private key hex
-- **Signed transactions**: each input carries `(txid, vout, pubkey, sig)`,
-  signed with the sighash of the transaction
-- **UTXO accounting**: balances are computed from unspent transaction outputs
-- **Transaction fees**: the difference between inputs and outputs goes to the
-  miners (via the block's coinbase)
-- **Coinbase**: every block ends with a coinbase paying the block reward +
-  collected fees to the miner
-- **Merkle root** in the block header (header-only validation possible)
-- **Full validation on load**: the chain is replayed and every block checked
-  (PoW, previous-hash links, merkle root, signatures, UTXO coverage, coinbase values)
-- **Difficulty adjustment**: every `adjust_interval` blocks, the target is
-  rescaled so blocks target ~`block_time` seconds
-- **Halving**: block reward halves every `halving_interval` blocks
-- **P2P networking**: asyncio TCP, newline-delimited JSON, header-first sync,
-  longest-valid-chain fork choice, reorg support, seed-peer auto-reconnect,
-  peer exchange (PEX)
-- **Payment protocol**: `odc:` URIs, merchant invoices, and a minimal POS server
+---
 
-## Files
+## Pick your path
 
-- `config.json` — coin parameters
-- `WHITEPAPER.md` — the design document
-- `coin/crypto.py` — ECDSA keys, addresses, sign/verify helpers
-- `coin/core.py` — blockchain engine (wallets, UTXOs, signed transactions,
-  PoW mining, validation, merkle root, persistence)
-- `coin/p2p.py` — P2P node (asyncio, newline-JSON protocol, header-first sync)
-- `coin/rpc.py` — small JSON RPC for the CLI to talk to a running node
-- `coin/payments.py` — `odc:` URI parsing and invoice tracking
-- `coin/payment_server.py` — local web dashboard (wallet, send, receive, merchant POS) + HTTP API
-- `coin/tor.py` — Tor helpers: read the onion hostname, SOCKS5 client for `.onion` peers
-- `coin/cli.py` — command line interface
-- `torrc.example` — template torrc for hosting a hidden service
-- `packaging/` — one-click launcher sources and build scripts (`macos/`,
-  `windows/`, `build_all.sh`) producing `dist/Odicoin.dmg` and
-  `dist/Odicoin-Windows.zip`
-- `blockchain.json` — generated chain file (created automatically, gitignored)
+### A) "What is this?" (crypto-curious)
 
-## Running a node
+Odicoin is a small cryptocurrency you run yourself:
+- **Your own coins:** mine blocks and earn ODC rewards.
+- **Real transactions:** send ODC to an `odc_...` address, signed with your wallet key.
+- **Real P2P network:** nodes sync blocks/transactions over TCP (and Tor `.onion`).
+- **Your own wallet:** keys live in your local `blockchain.json` (can be encrypted).
+
+What makes it Bitcoin-shaped: proof of work, UTXOs, signatures (secp256k1), coinbase rewards, halving, difficulty adjustment, merkle roots, longest-valid-chain reorgs.
+
+What it is *not*: not audited, not an exchange token, not anonymous, no smart contracts, no guaranteed value.
+
+Read the design: [WHITEPAPER.md](WHITEPAPER.md).
+
+### B) "I want to mine / get coins" (friend setup)
+
+**Requirements:** Python 3 + Tor (for `.onion` seeds).
 
 ```bash
 git clone https://github.com/agentfoxies/odicoin.git
-cd odicoin && python3 -m pip install ecdsa
-python3 -m coin serve --port 8333 --rpc-port 8433 --peer $(grep -Eo '[a-z2-7]{56}\.onion:[0-9]+' SEEDS.md | paste -sd, -)
+cd odicoin
+python3 -m pip install ecdsa cryptography
 ```
 
-That's the only dependency. The command above connects to every seed listed in
-[SEEDS.md](SEEDS.md). Full step-by-step (Tor setup, dashboard, running a public
-seed): [RUN-A-NODE.md](RUN-A-NODE.md).
-
-You can mine, send, and use the payment protocol from inside the `odicoin/`
-folder. No installation step is needed — `python3 -m coin` finds the package
-in the current directory.
-
-
-## P2P nodes
-
-Nodes connect over TCP. To reach peers that don't have a public IP,
-use **Tor hidden services** — the default and recommended way.
-
-### Install Tor
-
-| OS | Command |
-|---|---|
-| macOS | `brew install tor && brew services start tor` |
-| Linux | `sudo apt install tor && sudo systemctl start tor` |
-| Windows | [Tor Expert Bundle](https://www.torproject.org/download/tor/) — extract, run `tor.exe` |
-
-You need the **Tor daemon** (background service), not the Tor Browser.
-The daemon listens on SOCKS5 port `9050` — that's what Odicoin's
-`--tor-proxy` connects to.
-
-### Host a node (publish a .onion address)
-
-Add these lines to your torrc — see `torrc.example` for paths per OS:
-
-    HiddenServiceDir /opt/homebrew/var/tor/odicoin/   # macOS
-    HiddenServiceDir /var/lib/tor/odicoin/            # Linux
-    HiddenServicePort 8333 127.0.0.1:8333
-
-Create the directory, `chmod 700` it, and restart Tor. Tor writes your
-address to `hostname` inside that directory.
-
-Start the node and pass `--tor` so it prints the address:
-
-    python3 -m coin serve --port 8333 --rpc-port 8433 \
-        --tor /opt/homebrew/var/tor/odicoin
-
-Output:
-
-    Onion address: <random>.onion:8333
-
-Share that address (put it in SEEDS.md).
-
-### Connect to seeds
-
-    python3 -m coin serve --port 8334 --rpc-port 8434 \
-        --peer seed1.onion:8333,seed2.onion:8333
-
-`--peer` accepts a comma-separated list and can be repeated. Use the full
-seed list from [SEEDS.md](SEEDS.md) so your node is not tied to one machine.
-
-When `--peer` is a `.onion` address and `--tor-proxy` is not given,
-Odicoin **auto-uses** `127.0.0.1:9050` (Tor's default port). No extra
-flag needed if Tor is running on the default port.
-
-Seed peers are retried automatically every 15 seconds: if a seed is down
-when this node starts, or restarts / drops the connection later, the node
-keeps dialing it in the background and reconnects on its own. There is no
-need to restart a node just because it shows `0 peers`.
-
-Nodes also exchange peer addresses (PEX): once connected to any node, they
-learn other known nodes and persist them in `peers.json` next to
-`blockchain.json`. This means the network can grow past the hardcoded seed
-list.
-
-If your Tor SOCKS5 is on a different port, pass `--tor-proxy`:
-
-    python3 -m coin serve --peer <seed>.onion:8333 --tor-proxy 127.0.0.1:9150
-
-### Two nodes on one machine (test)
-
-    # terminal 1 — host
-    python3 -m coin serve --port 8333 --rpc-port 8433 --tor /opt/homebrew/var/tor/odicoin
-
-    # terminal 2 — peer
-    python3 -m coin serve --port 8334 --rpc-port 8434 \
-        --peer <your-onion>.onion:8333
-
-    # terminal 3 — mine, then verify sync
-    python3 -m coin mine --rpc 127.0.0.1:8433
-    python3 -c "import json; d=json.load(open('blockchain.json')); print('height:', len(d['chain']))"
-
-### Syncing a node that is stuck on its own fork
-
-If a node mined while disconnected, it has its own shorter chain. Once it
-connects to a node with a longer chain, `serve` follows that chain's headers
-from the common ancestor and reorgs automatically. In the logs you will see
-`-> sidechain` for the incoming fork blocks, then `-> reorg`, then `-> tip` as
-the rest of the chain is applied.
-
-Consensus parameters (including `block_max_bytes`) are stored inside
-`blockchain.json` when a chain is created; `config.json` only seeds new
-chains. Changing `config.json` does not change an existing chain file. If a
-node's chain file was created with different parameters than the network,
-stop the node, back up `blockchain.json`, and update its `"config"` object to
-match the network before syncing.
-
-## One-click launchers (macOS `.dmg` / Windows `.exe`)
-
-The launchers start everything in the background and open the dashboard,
-so you don't have to keep typing the `serve` / `web` commands.
-
-- **macOS:** open `Odicoin.dmg`, drag **Odicoin** (and **Stop Odicoin**) to
-  Applications, then double-click **Odicoin**. It makes sure Tor is running
-  (starts the Homebrew service if not), starts the node on 8333/8433 with the
-  onion hidden service, starts the dashboard on 8080, and opens
-  `http://127.0.0.1:8080/` in the browser. Already-running pieces are left
-  alone, so clicking it again just opens the page. **Stop Odicoin** stops the
-  node and dashboard (Tor keeps running). Logs go to `.run/node.log` and
-  `.run/web.log` in the repo. It looks for the repo at `~/crypto-coin`
-  (override with `ODICOIN_HOME`).
-- **Windows:** unzip `Odicoin-Windows.zip` into your odicoin folder (for
-  example `C:\Users\hmawg\odicoin`) and double-click **Odicoin.exe**. It
-  starts Tor if `tor.exe` can be found (next to the exe, in the repo, or in
-  a folder with "tor" in its name under your Desktop; or set `ODICOIN_TOR`),
-  starts one node on 8334/8434 with the Mac onion seed, starts the dashboard
-  on 8080 (RPC 8434), and opens `http://127.0.0.1:8080/`. **Stop Odicoin.exe**
-  stops the node and dashboard.
-- Both need the repo and Python 3 with `ecdsa`; the Windows exe is a small
-  launcher (not a bundled Python runtime). Build them yourself with
-  `packaging/build_all.sh` (macOS needs Xcode command line tools; the Windows
-  cross-compile needs `brew install mingw-w64`).
-
-## Contributing / decentralizing
-
-- [RUN-A-NODE.md](RUN-A-NODE.md) — run a node in 3 commands.
-- [CONTRIBUTING.md](CONTRIBUTING.md) — how to help (run a node/seed, report bugs, PRs).
-- [SEEDS.md](SEEDS.md) — the seed list (add yours via PR).
-- [WHITEPAPER.md](WHITEPAPER.md) — design and supply schedule.
-- [TRADES.md](TRADES.md) — public log of real-world ODC trades.
-
-To publish a release: tag a version (e.g. `v1.0.0`), attach
-`dist/Odicoin.dmg`, `dist/Odicoin-Windows.zip`, and a SHA-256 checksum file,
-and include the seed list / run-a-node instructions in the release notes.
-
-## Web dashboard (wallet + merchant POS)
-
-Keep the node running and start the web dashboard in another terminal:
-
-    python3 -m coin web --port 8080
-
-(`python3 -m coin pos --port 8080` is an alias and starts the same server.)
-
-Open **http://127.0.0.1:8080/** (or `http://<your-LAN-IP>:8080/` from a
-phone on the same Wi-Fi). The page has four tabs:
-
-- **Wallet** — total confirmed balance, each wallet's balance/address, and
-  **Create a new wallet** (name optional) so a new user can make an account
-  right in the browser — no terminal step needed. The node saves the new
-  wallet into that user's own `blockchain.json` via RPC.
-- **Send** — pick a wallet, enter recipient `odc_...` address, amount and fee.
-  A transaction must fit in one block (`block_max_bytes`, 200000 on the
-  seed/Windows chains, about 1,350 inputs). A wallet full of small coinbases
-  (e.g. 50 ODC mining rewards) can therefore only send so much at once (~67,000
-  ODC at 50 ODC per UTXO); larger sends are rejected with a clear message
-  instead of freezing the node. Send a smaller amount, let it confirm, then
-  send the rest (the change can be spent as one input).
-- **Receive** — pick a wallet and copy its address / `odc:` URI.
-- **Merchant** — create invoices (unique HD address per invoice, live
-  PENDING / CONFIRMING / PAID status), view all invoices, and **Sweep paid to
-  merchant** to move paid invoice balances into the merchant wallet.
-
-The header shows node height, peers and pending transactions, with a
-**Mine block** button to confirm pending sends/invoices.
-
-The dashboard does not write `blockchain.json` itself: balances come from the
-running node's RPC, and send/mine/sweep build transactions and submit them
-through that RPC. The node remains the single writer of the chain, and
-restarting the web page/server does not drop P2P peers. The node must be
-running (`coin serve`) for balances/send/mine to work. If the node's RPC is
-not on the default `127.0.0.1:8433` (for example Windows uses `8434`), pass
-`--rpc 127.0.0.1:8434`.
-
-Merchant options: `--merchant NAME` (default `merchant`),
-`--merchant-address ADDR`, `--confirmations N` (default 1). Invoices and HD
-derivation state live in `invoices.json` and `hd_state.json` next to
-`blockchain.json` — back them up together with `blockchain.json`.
-
-JSON API (used by the page): `GET /api/state`, `POST /api/send`
-(`{sender, recipient, amount, fee}`), `POST /api/wallet` (`{name}`, name
-optional), `POST /api/mine`, `POST /api/sweep` (`{fee}`), `GET /invoices`,
-`POST /invoices` (`{amount, label, memo}`), `GET /invoices/<id>`.
-Node RPC also has `listwallets` and `createwallet` (`{name}`).
-
-### Inviting other people
-
-Anyone can join by running their own node and opening their own dashboard. The
-short version is in [RUN-A-NODE.md](RUN-A-NODE.md).
-
-For a Windows friend:
-
-1. Install Python 3 (`python -m pip install ecdsa`) and git.
-2. Get the code and the Windows launchers:
-   `git clone https://github.com/agentfoxies/odicoin.git %USERPROFILE%\odicoin`,
-   then unzip `Odicoin-Windows.zip` into that folder.
-3. Double-click `Odicoin.exe`, wait for the first sync over Tor (can take a
-   few minutes for the full chain), then open `http://127.0.0.1:8080/`.
-4. **Wallet tab → Create wallet** (give it a name) → copy the new address.
-   That is their account. They can also mine by clicking **Mine block**
-   (rewards go to their wallet named `miner`, which they can create too).
-5. Someone who already has ODC sends coins to that address, mines a block,
-   and the balance appears.
-
-Each person's wallets and keys live only in their own `blockchain.json`.
-**Never share `blockchain.json`** (or a backup of it) — it holds private keys
-for every wallet on that machine. Share addresses / `odc:` URIs or the code
-and launchers instead.
-
-The network is healthiest when several independent seeds are online (see
-[SEEDS.md](SEEDS.md)). Nodes auto-retry seeds and use PEX to discover other
-peers, but adding more real seed operators is still the main decentralization
-step.
-
-## Quickstart
+Start a node (connects to the seed list):
 
 ```bash
-python3 -m coin wallet new --name alice
-python3 -m coin wallet new --name bob
-# copy the addresses from the output
+python3 -m coin serve --port 8333 --rpc-port 8433 \
+  --peer $(grep -Eo '[a-z2-7]{56}\.onion:[0-9]+' SEEDS.md | paste -sd, -)
+```
 
-python3 -m coin send <sender_address> <recipient_address> 250 --fee 10
-python3 -m coin mine
+In another terminal, create a wallet and mine:
+
+```bash
+python3 -m coin wallet new --name miner
+python3 -m coin mine --rpc 127.0.0.1:8433
 python3 -m coin wallet list
+```
+
+Or use the web dashboard:
+
+```bash
+python3 -m coin web --port 8080
+# open http://127.0.0.1:8080
+```
+
+Dashboard tabs: **Wallet** (create wallet / see balances), **Send**, **Receive** (copy your `odc_...` address), **Mine block**.
+
+To receive coins from someone else, share your `odc_...` address (never your `blockchain.json`).
+
+### C) "I want to help the network" (run a seed)
+
+The network is healthiest when several independent seeds run in different places.
+
+1. Run a node (above).
+2. Keep it online (VPS/home server/Raspberry Pi).
+3. Publish a Tor onion so others can reach you:
+   ```bash
+   # torrc
+   HiddenServiceDir /var/lib/tor/odicoin/
+   HiddenServicePort 8333 127.0.0.1:8333
+   ```
+   Restart Tor, then start Odicoin with:
+   ```bash
+   python3 -m coin serve --port 8333 --rpc-port 8433 \
+     --peer $(grep -Eo '[a-z2-7]{56}\.onion:[0-9]+' SEEDS.md | paste -sd, -) \
+     --tor /var/lib/tor/odicoin
+   ```
+4. Open a PR adding your `address.onion:8333` to [SEEDS.md](SEEDS.md).
+
+Full guide: [RUN-A-NODE.md](RUN-A-NODE.md). Contributor guide: [CONTRIBUTING.md](CONTRIBUTING.md).
+
+---
+
+## How it works (quick)
+
+- **Chain:** blocks contain signed transactions; each block references the previous hash and meets a PoW target.
+- **Accounts/wallets:** a wallet is a secp256k1 keypair; address = `odc_` + base58check(hash160(pubkey)).
+- **Balances:** computed from UTXOs (unspent transaction outputs).
+- **Mining:** `coin mine` / dashboard Mine builds a block, finds a valid nonce, broadcasts it, earns the block reward + fees.
+- **Sync:** nodes use header-first sync, longest-valid-chain fork choice, and reorg support.
+- **P2P:** TCP JSON protocol; seed peers auto-retry every 15s; peer exchange (PEX) discovers more peers (`peers.json`).
+- **Transport privacy:** P2P links use opportunistic encrypted transport (X25519 + HKDF + ChaCha20-Poly1305, BIP324-inspired). `--p2p-encryption auto|on|off` (default auto).
+- **Mempool:** validated, fee-aware, size-limited, TTL-expiring; invalid/oversized txs are rejected.
+
+---
+
+## Wallet safety (important)
+
+`blockchain.json` contains your **private keys**.
+
+- **Back it up.** Losing it means losing your wallets.
+- **Never share it.** Anyone with the keys can spend your coins.
+- **Encrypt it (recommended):**
+  ```bash
+  python3 -m coin wallet encrypt
+  # prompts for password twice; stores secrets as enc:...
+  ```
+  Decrypt when needed:
+  ```bash
+  python3 -m coin wallet decrypt
+  ```
+  For commands that need signing (send/sweep/serve/web) you can provide:
+  ```bash
+  --wallet-password-file /path/to/password.txt
+  # or env: ODC_WALLET_PASSWORD=...
+  ```
+- Old plaintext `blockchain.json` files still work (backwards compatible).
+
+---
+
+## Web dashboard
+
+```bash
+python3 -m coin serve --port 8333 --rpc-port 8433 --peer <seeds>   # node
+python3 -m coin web --port 8080                                    # dashboard
+```
+
+Open http://127.0.0.1:8080.
+
+- **Wallet** — balances + **Create wallet** (no terminal needed).
+- **Send** — send ODC to an `odc_...` address (fee supported).
+- **Receive** — copy address / payment URI.
+- **Merchant** — create/track invoices; sweep paid invoice funds.
+
+The dashboard talks to the node over local RPC (`127.0.0.1:8433` by default). The node is the single writer of `blockchain.json`.
+
+Large sends: a single transaction must fit in a block (`block_max_bytes`, default 200000 bytes ≈ ~1350 inputs). If a wallet has many small mining-reward UTXOs, send in chunks (mine/confirm between chunks).
+
+---
+
+## Useful commands
+
+```bash
+python3 -m coin info
+python3 -m coin wallet new --name alice
+python3 -m coin wallet list
+python3 -m coin balance <odc_address>
+python3 -m coin send <from_addr> <to_addr> <amount> --fee 1
+python3 -m coin mine --rpc 127.0.0.1:8433
+python3 -m coin serve --port 8333 --rpc-port 8433 --peer seed1.onion:8333,seed2.onion:8333
+python3 -m coin web --port 8080
+```
+
+---
+
+## Windows / Mac launchers
+
+`packaging/` contains one-click launchers:
+- macOS: `packaging/build_macos.sh` → `dist/Odicoin.dmg`
+- Windows: `packaging/build_windows.sh` (cross-compile with mingw-w64) → `dist/Odicoin-Windows.zip`
+
+The launchers start Tor (if available), the node, and the web dashboard. They still require the code + Python + Tor on the machine (they are thin wrappers, not bundled runtimes).
+
+---
+
+## Security notes / limits
+
+- **Prototype, not audited.** Expect bugs.
+- **Wallet encryption is at-rest protection** for `blockchain.json`; it is not a full hardware-wallet/security model.
+- **P2P encryption is opportunistic transport encryption** (no peer identity verification, like BIP324's baseline goal).
+- **RPC/web are local admin interfaces** — do not expose them to the public internet.
+- **No Sybil/DoS hardening** beyond basic validation/limits.
+- **Consensus changes can fork the network.**
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how to report issues.
+
+---
+
+## Docs
+
+- [RUN-A-NODE.md](RUN-A-NODE.md) — run a node / run a seed
+- [SEEDS.md](SEEDS.md) — seed peer list
+- [WHITEPAPER.md](WHITEPAPER.md) — design
+- [TRADES.md](TRADES.md) — real-world trade log
+- [CONTRIBUTING.md](CONTRIBUTING.md) — contribute / report bugs
+
+License: MIT
