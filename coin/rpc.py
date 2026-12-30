@@ -37,13 +37,22 @@ class RPCServer:
         self.server = None
 
     async def start(self):
-        self.server = await asyncio.start_server(self._handle, self.host, self.port)
+        # submitrawtx carries a whole signed transaction; a payment that
+        # gathers many small UTXOs can exceed asyncio's default 64 KiB line
+        # limit, so allow the same 4 MiB limit as the P2P streams.
+        self.server = await asyncio.start_server(
+            self._handle, self.host, self.port, limit=4 * 1024 * 1024)
         log.info("rpc listening on %s:%d", self.host, self.port)
         return self.server
 
     async def _handle(self, reader, writer):
         try:
-            line = await reader.readline()
+            try:
+                line = await reader.readline()
+            except ValueError:
+                writer.write(b'{"ok": false, "error": "request too large"}\n')
+                await writer.drain()
+                return
             if not line:
                 return
             try:
@@ -138,6 +147,8 @@ def rpc_call(host, port, method, params=None, timeout=120):
             if not chunk:
                 break
             data += chunk
+    if not data:
+        raise ValueError("node RPC closed the connection with no response")
     resp = json.loads(data.decode())
     if not resp.get("ok"):
         raise ValueError(resp.get("error", "rpc error"))
