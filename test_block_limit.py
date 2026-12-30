@@ -73,6 +73,48 @@ def main():
     assert 20 in fees, f"fee-20 tx should be in; got {fees}"
     print(f"OK: eviction — fees now {fees}")
 
+    # --- oversized send: rejected before signing, never enters mempool -----
+    # block_max_bytes=600 allows at most 3 inputs per transaction.
+    cfg3 = dict(CONFIG, block_max_bytes=600)
+    chain3 = Blockchain(cfg3)
+    for _ in range(6):
+        chain3.mine()
+    miner3 = chain3.get_wallet(name="miner")
+    big = chain3.create_wallet(name="big")
+    # give 'big' four separate 50-ODC coinbases (spends need 4 inputs)
+    for _ in range(4):
+        chain3.create_transaction(miner3.address, big.address, 50, fee=0)
+        chain3.mine()
+    assert len(chain3.address_index[big.address]) == 4
+    try:
+        chain3.create_transaction(big.address, recipient.address, 200, fee=0)
+        raise SystemExit("FAIL: oversized send should have been rejected")
+    except ValueError as e:
+        assert "too large for one transaction" in str(e), e
+        print("OK: oversized send rejected before signing:", e)
+    assert len(chain3.pending) == 0
+    # the same transaction built another way is rejected by validation too
+    tx = chain3.create_transaction(miner3.address, big.address, 50, fee=0)
+    chain3.pending.clear()
+    chain3.pending_spent.clear()
+    tx.inputs = []
+    # craft a 4-input tx directly from 'big' UTXOs
+    from coin.core import Transaction
+    utxos = sorted(chain3.address_index[big.address])
+    kp = big.keypair
+    inputs = [{"txid": tid, "vout": vout, "pubkey": kp.pubkey_hex(), "sig": ""}
+              for (tid, vout) in utxos[:4]]
+    raw = Transaction(inputs, [(recipient.address, 199)], fee=1)
+    sh = raw.sighash()
+    for inp in raw.inputs:
+        inp["sig"] = kp.sign(sh)
+    try:
+        chain3.validate_tx(raw, chain3.unspent, commit=False)
+        raise SystemExit("FAIL: oversized tx should fail validation")
+    except ValueError as e:
+        assert "transaction too large" in str(e), e
+        print("OK: oversized tx rejected by validate_tx:", e)
+
     print("OK: all block-limit / eviction tests passed")
 
 

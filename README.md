@@ -193,6 +193,12 @@ phone on the same Wi-Fi). The page has four tabs:
   right in the browser — no terminal step needed. The node saves the new
   wallet into that user's own `blockchain.json` via RPC.
 - **Send** — pick a wallet, enter recipient `odc_...` address, amount and fee.
+  A transaction must fit in one block (`block_max_bytes`, 200000 on the
+  seed/Windows chains, about 1,350 inputs). A wallet full of small coinbases
+  (e.g. 50 ODC mining rewards) can therefore only send so much at once (~67,000
+  ODC at 50 ODC per UTXO); larger sends are rejected with a clear message
+  instead of freezing the node. Send a smaller amount, let it confirm, then
+  send the rest (the change can be spent as one input).
 - **Receive** — pick a wallet and copy its address / `odc:` URI.
 - **Merchant** — create invoices (unique HD address per invoice, live
   PENDING / CONFIRMING / PAID status), view all invoices, and **Sweep paid to

@@ -304,11 +304,23 @@ class Blockchain:
                 continue
             utxos.append((txid, vout, outs[vout]["value"]))
         utxos.sort()
+        # A transaction must fit in one block, so cap its inputs. Spending
+        # lots of small coins (e.g. many 50-ODC coinbases) needs too many
+        # inputs for one transaction; reject before signing instead of
+        # building a transaction that can never be mined.
+        max_bytes = int(self.config.get("block_max_bytes", 1_000_000))
+        max_inputs = max(1, (max_bytes - 78 - 10 - 68) // 148)
         selected = []
         total = 0
         for (txid, vout, value) in utxos:
             if total >= needed:
                 break
+            if len(selected) >= max_inputs:
+                raise ValueError(
+                    "amount too large for one transaction: %s needs more "
+                    "than %d inputs (block limit is %d bytes). Send a "
+                    "smaller amount, or split it into several sends."
+                    % (sender_w.address, max_inputs, max_bytes))
             selected.append((txid, vout))
             total += value
         if total < needed:
@@ -455,8 +467,22 @@ class Blockchain:
         invalidity. With commit=True (block validation) the effects are
         applied to utxo; with commit=False (mempool checks) utxo is left
         untouched, so pending txs never spend confirmed outputs early."""
+        max_bytes = int(self.config.get("block_max_bytes", 1_000_000))
+        limit = max_bytes - 78          # leave room for the coinbase
+        if tx.inputs:
+            max_inputs = max(1, (limit - 10 - 68) // 148)
+            if tx.byte_size() > limit:
+                raise ValueError(
+                    "transaction too large: about %d bytes, block limit is "
+                    "%d bytes (max ~%d inputs per transaction)"
+                    % (tx.byte_size(), max_bytes, max_inputs))
         total_in = 0
         seen = set()
+        # The sighash and txid do not depend on which input is being
+        # verified; compute them once. Recomputing per input was O(n^2) on
+        # transactions with thousands of inputs and froze the node.
+        sighash = tx.sighash()
+        tid = tx.txid()
         for inp in tx.inputs:
             key = (inp["txid"], inp["vout"])
             outs = utxo.get(inp["txid"], [])
@@ -465,7 +491,7 @@ class Blockchain:
             u = outs[inp["vout"]]
             if u["address"] != address_from_pubkey(inp["pubkey"]):
                 raise ValueError("pubkey mismatch")
-            if not verify(inp["pubkey"], tx.sighash(), inp["sig"]):
+            if not verify(inp["pubkey"], sighash, inp["sig"]):
                 raise ValueError("bad sig")
             if pending_spent is not None and key in pending_spent:
                 raise ValueError("double-spend: input already claimed by a pending tx")
@@ -478,8 +504,8 @@ class Blockchain:
         if total_in < sum(v for _, v in tx.outputs) + tx.fee:
             raise ValueError("insufficient input")
         if commit:
-            utxo[tx.txid()] = [{"vout": i, "address": a, "value": v}
-                               for i, (a, v) in enumerate(tx.outputs)]
+            utxo[tid] = [{"vout": i, "address": a, "value": v}
+                         for i, (a, v) in enumerate(tx.outputs)]
         return total_in
 
     def validate_block(self, block, utxo):
