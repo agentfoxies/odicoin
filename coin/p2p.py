@@ -26,6 +26,8 @@ BAN_THRESHOLD = 10
 class Peer:
     def __init__(self, node, reader, writer):
         self.node, self.reader, self.writer = node, reader, writer
+        self.host = None          # set for outgoing connections to seed peers
+        self.port = None
         self.height = -1
         self.best_hash = None
         self.score = 0
@@ -76,10 +78,14 @@ class Peer:
 class Node:
     def __init__(self, chain: Blockchain, port=8333, peers=(), chain_path=None,
                  rpc_port=None, mempool_prune_interval=60, tx_rebroadcast_interval=30,
-                 tor_proxy=None):
+                 tor_proxy=None, seed_reconnect_interval=15.0,
+                 seed_connect_timeout=90.0):
         self.chain = chain
         self.port = port
         self.seed_peers = list(peers)
+        self.seed_reconnect_interval = seed_reconnect_interval
+        self.seed_connect_timeout = seed_connect_timeout
+        self._seed_connecting = set()   # seed peers with a dial in progress
         self.peers = []
         self.orphans = {}          # prev_hash -> Block
         self.tx_cache = {}         # txid -> Transaction
@@ -100,11 +106,8 @@ class Node:
             from .rpc import RPCServer
             self.rpc_server = RPCServer(self, port=self.rpc_port)
             await self.rpc_server.start()
-        for host, port in self.seed_peers:
-            try:
-                await self.connect_to(host, port)
-            except OSError as e:
-                log.warning("connect %s:%d failed: %s", host, port, e)
+        if self.seed_peers:
+            asyncio.create_task(self._maintain_seed_peers())
         if self.chain_path:
             asyncio.create_task(self._watch_file())
         asyncio.create_task(self._rebroadcast_txs())
@@ -119,6 +122,36 @@ class Node:
         await peer.handshake()
         await peer.read_loop()
 
+    async def _maintain_seed_peers(self):
+        """Keep trying to reach each seed peer: dial it when we have no
+        connection to it, and retry after failures. Without this, losing the
+        connection (peer restart, Tor hiccup, laptop sleep) stranded a node
+        with 0 peers until it was restarted by hand."""
+        while True:
+            for host, port in list(self.seed_peers):
+                key = (host, port)
+                if key in self._seed_connecting:
+                    continue
+                if any(p.host == host and p.port == port for p in self.peers):
+                    continue
+                asyncio.create_task(self._dial_seed(host, port))
+            await asyncio.sleep(self.seed_reconnect_interval)
+
+    async def _dial_seed(self, host, port):
+        key = (host, port)
+        self._seed_connecting.add(key)
+        try:
+            await asyncio.wait_for(self.connect_to(host, port),
+                                   timeout=self.seed_connect_timeout)
+            log.info("connected to seed %s:%d", host, port)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            log.warning("connect %s:%d failed: %s (retrying every %gs)",
+                        host, port, e, self.seed_reconnect_interval)
+        finally:
+            self._seed_connecting.discard(key)
+
     async def connect_to(self, host, port):
         if host.endswith(".onion") and self.tor_proxy:
             from .tor import socks5_connect
@@ -127,8 +160,18 @@ class Node:
         else:
             reader, writer = await asyncio.open_connection(host, port, limit=4 * 1024 * 1024)
         peer = Peer(self, reader, writer)
+        peer.host, peer.port = host, port
         self.peers.append(peer)
-        await peer.handshake()
+        try:
+            await peer.handshake()
+        except BaseException:
+            if peer in self.peers:
+                self.peers.remove(peer)
+            try:
+                writer.close()
+            except Exception:
+                pass
+            raise
         asyncio.create_task(peer.read_loop())
         return peer
 

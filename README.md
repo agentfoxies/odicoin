@@ -114,6 +114,11 @@ When `--peer` is a `.onion` address and `--tor-proxy` is not given,
 Odicoin **auto-uses** `127.0.0.1:9050` (Tor's default port). No extra
 flag needed if Tor is running on the default port.
 
+Seed peers are retried automatically every 15 seconds: if the seed is down
+when this node starts, or restarts / drops the connection later, the node
+keeps dialing it in the background and reconnects on its own. There is no
+need to restart a node just because it shows `0 peers`.
+
 If your Tor SOCKS5 is on a different port, pass `--tor-proxy`:
 
     python3 -m coin serve --peer <seed>.onion:8333 --tor-proxy 127.0.0.1:9150
