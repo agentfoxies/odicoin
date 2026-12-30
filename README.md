@@ -38,7 +38,7 @@ It implements:
 - `coin/p2p.py` — P2P node (asyncio, newline-JSON protocol, header-first sync)
 - `coin/rpc.py` — small JSON RPC for the CLI to talk to a running node
 - `coin/payments.py` — `odc:` URI parsing and invoice tracking
-- `coin/payment_server.py` — HTTP invoice API + minimal POS page
+- `coin/payment_server.py` — local web dashboard (wallet, send, receive, merchant POS) + HTTP API
 - `coin/tor.py` — Tor helpers: read the onion hostname, SOCKS5 client for `.onion` peers
 - `coin/cli.py` — command line interface
 - `torrc.example` — template torrc for hosting a hidden service
@@ -142,6 +142,45 @@ chains. Changing `config.json` does not change an existing chain file. If a
 node's chain file was created with different parameters than the network,
 stop the node, back up `blockchain.json`, and update its `"config"` object to
 match the network before syncing.
+
+## Web dashboard (wallet + merchant POS)
+
+Keep the node running and start the web dashboard in another terminal:
+
+    python3 -m coin web --port 8080
+
+(`python3 -m coin pos --port 8080` is an alias and starts the same server.)
+
+Open **http://127.0.0.1:8080/** (or `http://<your-LAN-IP>:8080/` from a
+phone on the same Wi-Fi). The page has four tabs:
+
+- **Wallet** — total confirmed balance and each wallet's balance/address.
+- **Send** — pick a wallet, enter recipient `odc_...` address, amount and fee.
+- **Receive** — pick a wallet and copy its address / `odc:` URI.
+- **Merchant** — create invoices (unique HD address per invoice, live
+  PENDING / CONFIRMING / PAID status), view all invoices, and **Sweep paid to
+  merchant** to move paid invoice balances into the merchant wallet.
+
+The header shows node height, peers and pending transactions, with a
+**Mine block** button to confirm pending sends/invoices.
+
+The dashboard does not write `blockchain.json` itself: balances come from the
+running node's RPC, and send/mine/sweep build transactions and submit them
+through that RPC. The node remains the single writer of the chain, and
+restarting the web page/server does not drop P2P peers. The node must be
+running (`coin serve`) for balances/send/mine to work. If the node's RPC is
+not on the default `127.0.0.1:8433` (for example Windows uses `8434`), pass
+`--rpc 127.0.0.1:8434`.
+
+Merchant options: `--merchant NAME` (default `merchant`),
+`--merchant-address ADDR`, `--confirmations N` (default 1). Invoices and HD
+derivation state live in `invoices.json` and `hd_state.json` next to
+`blockchain.json` — back them up together with `blockchain.json`.
+
+JSON API (used by the page): `GET /api/state`, `POST /api/send`
+(`{sender, recipient, amount, fee}`), `POST /api/mine`,
+`POST /api/sweep` (`{fee}`), `GET /invoices`, `POST /invoices`
+(`{amount, label, memo}`), `GET /invoices/<id>`.
 
 ## Quickstart
 

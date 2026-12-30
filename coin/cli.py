@@ -178,6 +178,7 @@ def cmd_pos(args):
     from .payments import InvoiceStore
     from .payment_server import run_payment_server
     from .crypto import KeyPair
+    from .rpc import rpc_call, parse_hostport
     chain, path = open_chain(args)
 
     if args.merchant_address:
@@ -187,16 +188,29 @@ def cmd_pos(args):
         try:
             merchant_wallet = chain.get_wallet(name=merchant_name)
         except ValueError:
-            merchant_wallet = chain.create_wallet(name=merchant_name)
-            chain.save(path)
-            print("Created merchant wallet: %s" % merchant_wallet.address)
+            raise SystemExit(
+                "error: no wallet named %r in %s. Create one while the node "
+                "is stopped: python3 -m coin wallet new --name %s"
+                % (merchant_name, path, merchant_name))
 
     kp = KeyPair.from_secret(merchant_wallet.secret)
     merchant_pubkey_hex = kp.pubkey_hex()
 
     print("Merchant address: %s" % merchant_wallet.address)
     print("Merchant pubkey:  %s..." % merchant_pubkey_hex[:24])
-    print("HD derivation enabled — each invoice gets a unique address")
+    print("HD derivation enabled - each invoice gets a unique address")
+
+    rpc_host, rpc_port = parse_hostport(
+        getattr(args, "rpc", None) or "127.0.0.1:8433")
+    try:
+        info = rpc_call(rpc_host, rpc_port, "getinfo", timeout=3)
+        print("Node RPC %s:%d: height %d, peers %d, pending %d"
+              % (rpc_host, rpc_port, info["height"], info["peers"],
+                 info["pending"]))
+    except (OSError, ValueError) as e:
+        print("warning: node RPC %s:%d is not reachable (%s). The web page "
+              "will show offline until `coin serve` is running."
+              % (rpc_host, rpc_port, e))
 
     store = InvoiceStore(
         path.parent / "invoices.json",
@@ -206,7 +220,9 @@ def cmd_pos(args):
     )
     run_payment_server(chain, store, port=args.port,
                        min_confirmations=args.confirmations,
-                       chain_file=str(path))
+                       chain_file=str(path),
+                       rpc_host=rpc_host, rpc_port=rpc_port,
+                       merchant_address=merchant_wallet.address)
 
 
 def cmd_sweep(args):
@@ -313,12 +329,21 @@ def build_parser():
     p.add_argument("--tor-proxy", help="SOCKS5 proxy host:port for .onion peers (e.g. 127.0.0.1:9050)")
     p.add_argument("--file")
 
-    p = sub.add_parser("pos", help="run the merchant POS server")
-    p.add_argument("--port", type=int, default=8080)
-    p.add_argument("--confirmations", type=int, default=1)
-    p.add_argument("--merchant", help="merchant wallet name (default: merchant)")
-    p.add_argument("--merchant-address", help="explicit merchant address")
-    p.add_argument("--file")
+    def add_web_args(p):
+        p.add_argument("--port", type=int, default=8080)
+        p.add_argument("--confirmations", type=int, default=1)
+        p.add_argument("--merchant", help="merchant wallet name (default: merchant)")
+        p.add_argument("--merchant-address", help="explicit merchant address")
+        p.add_argument("--rpc", default="127.0.0.1:8433",
+                       help="node RPC host:port (default 127.0.0.1:8433)")
+        p.add_argument("--file")
+
+    p = sub.add_parser(
+        "web", help="run the web dashboard (wallet, send, receive, merchant POS)")
+    add_web_args(p)
+
+    p = sub.add_parser("pos", help="alias for web: wallet dashboard + merchant POS")
+    add_web_args(p)
 
     p = sub.add_parser("sweep", help="sweep paid invoice addresses to master wallet")
     p.add_argument("--merchant", help="merchant wallet name (default: merchant)")
@@ -352,7 +377,7 @@ def main(argv=None):
             cmd_load(args)
         elif args.command == "serve":
             cmd_serve(args)
-        elif args.command == "pos":
+        elif args.command in ("pos", "web"):
             cmd_pos(args)
         elif args.command == "sweep":
             cmd_sweep(args)
