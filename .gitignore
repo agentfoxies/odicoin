@@ -7,3 +7,6 @@ invoices.json
 hd_state.json
 .run/
 dist/
+
+# Local chain backups (contain private keys - never commit)
+backups/
