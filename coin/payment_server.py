@@ -175,6 +175,7 @@ const $ = (id) => document.getElementById(id);
 let state = {wallets: []};
 let currentTab = 'wallet';
 let refreshingInvoices = false;
+let refreshingState = false;
 
 function esc(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => (
@@ -205,9 +206,11 @@ async function api(path, opts) {
 }
 
 async function refreshState() {
+  if (refreshingState) return;
+  refreshingState = true;
   let d;
   try { d = await api('/api/state'); }
-  catch (e) { $('node-status').textContent = e.message; return; }
+  catch (e) { $('node-status').textContent = e.message; refreshingState = false; return; }
   state = d;
   const info = d.info;
   if (d.online && info) {
@@ -252,6 +255,7 @@ async function refreshState() {
     : '';
   $('merchant-note').textContent = d.merchant_address
     ? 'Invoices pay to merchant wallet ' + d.merchant_address : '';
+  refreshingState = false;
 }
 
 function syncSelect(sel, wallets) {
@@ -341,8 +345,12 @@ async function mineBlock() {
   try {
     const b = await api('/api/mine', {
       method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
-    showGlobalMsg('Mined block ' + b.index + ' (' + String(b.hash).slice(0, 12) + '...)', 'ok');
-    if (currentTab === 'merchant') loadInvoices();
+    if (b && b.mining) {
+      showGlobalMsg(b.message || 'A block is already being mined. Try again in a moment.', 'err');
+    } else {
+      showGlobalMsg('Mined block ' + b.index + ' (' + String(b.hash).slice(0, 12) + '...)', 'ok');
+      if (currentTab === 'merchant') loadInvoices();
+    }
   } catch (e) { showGlobalMsg(e.message, 'err'); }
   btn.textContent = old;
   await refreshState();
@@ -640,42 +648,60 @@ class PaymentHTTPHandler(BaseHTTPRequestHandler):
         info = None
         error = None
         online = False
+        wallets_out = []
+        # Prefer one round trip (getstate) so the dashboard stays responsive
+        # even when many users refresh at once.
         try:
-            info = self._rpc("getinfo", timeout=3)
-            online = True
-        except Exception as e:
-            error = str(e) or type(e).__name__
-        if online:
-            # Ask the node for its current wallets so wallets created while
-            # the web process is running show up without a restart. Older
-            # nodes without listwallets keep the startup list.
+            state = self._rpc("getstate", timeout=8)
+            if isinstance(state, dict) and isinstance(state.get("info"), dict):
+                info = state["info"]
+                online = True
+                rows = state.get("wallets") or []
+                srv.wallet_list = [
+                    {"name": r.get("name"), "address": r["address"]}
+                    for r in rows if isinstance(r, dict) and r.get("address")]
+                for r in rows:
+                    if not isinstance(r, dict) or not r.get("address"):
+                        continue
+                    wallets_out.append({
+                        "name": r.get("name"),
+                        "address": r["address"],
+                        "balance": r.get("balance"),
+                    })
+        except Exception:
+            # Fallback for older nodes without getstate.
             try:
-                rows = self._rpc("listwallets", timeout=3)
-                if isinstance(rows, list):
-                    srv.wallet_list = [
-                        {"name": r.get("name"), "address": r["address"]}
-                        for r in rows if r.get("address")]
-            except Exception:
-                pass
-        wallets = []
-        for w in srv.wallet_list:
-            bal = None
+                info = self._rpc("getinfo", timeout=5)
+                online = True
+            except Exception as e:
+                error = str(e) or type(e).__name__
             if online:
                 try:
-                    bal = self._rpc("getbalance", {"address": w["address"]},
-                                    timeout=5)
-                except Exception as e:
-                    online = False
-                    error = str(e) or type(e).__name__
-            if bal is None and srv.initial_chain is not None:
-                try:
-                    bal = srv.initial_chain.get_balance(w["address"])
+                    rows = self._rpc("listwallets", timeout=5)
+                    if isinstance(rows, list):
+                        srv.wallet_list = [
+                            {"name": r.get("name"), "address": r["address"]}
+                            for r in rows if r.get("address")]
                 except Exception:
-                    bal = None
-            wallets.append({"name": w.get("name"), "address": w["address"],
-                            "balance": bal})
+                    pass
+            for w in srv.wallet_list:
+                bal = None
+                if online:
+                    try:
+                        bal = self._rpc("getbalance", {"address": w["address"]},
+                                        timeout=5)
+                    except Exception as e:
+                        online = False
+                        error = str(e) or type(e).__name__
+                if bal is None and srv.initial_chain is not None:
+                    try:
+                        bal = srv.initial_chain.get_balance(w["address"])
+                    except Exception:
+                        bal = None
+                wallets_out.append({"name": w.get("name"), "address": w["address"],
+                                    "balance": bal})
         return {"online": online, "info": info, "error": error,
-                "wallets": wallets, "merchant_address": srv.merchant_address,
+                "wallets": wallets_out, "merchant_address": srv.merchant_address,
                 "min_confirmations": srv.min_confirmations}
 
     def _api_create_wallet(self, data):
@@ -734,7 +760,12 @@ class PaymentHTTPHandler(BaseHTTPRequestHandler):
                 "amount": amount, "fee": fee}
 
     def _api_mine(self):
-        block = self._rpc("mine", timeout=300)
+        try:
+            block = self._rpc("mine", timeout=300)
+        except ValueError as e:
+            if "already being mined" in str(e).lower():
+                return {"mining": True, "message": str(e)}
+            raise
         self.server.snapshot.invalidate()
         return {"index": block["index"], "hash": block["hash"],
                 "nonce": block.get("nonce")}

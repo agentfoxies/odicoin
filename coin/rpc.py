@@ -34,6 +34,7 @@ class RPCServer:
         self.host = host
         self.port = port
         self.lock = asyncio.Lock()
+        self._mining = False
         self.server = None
 
     async def start(self):
@@ -89,16 +90,54 @@ class RPCServer:
                 "pending": len(chain.pending),
                 "peers": len(self.node.peers),
                 "mempool_ttl_seconds": chain.mempool_ttl,
+                "mining": self._mining,
             }
+
+        if method == "getstate":
+            # Single round-trip for dashboards: node info + wallet balances.
+            info = {
+                "height": len(chain.chain),
+                "best_hash": chain.chain[-1].hash if chain.chain else None,
+                "pending": len(chain.pending),
+                "peers": len(self.node.peers),
+                "mempool_ttl_seconds": chain.mempool_ttl,
+                "mining": self._mining,
+            }
+            wallets = []
+            for w in chain.wallets.values():
+                wallets.append({
+                    "name": w.name,
+                    "address": w.address,
+                    "balance": chain.get_balance(w.address),
+                })
+            return {"info": info, "wallets": wallets}
 
         if method == "mine":
             async with self.lock:
-                # PoW is CPU-bound: keep it off the event loop thread.
-                block = await asyncio.to_thread(chain.mine)
-                await self.node.broadcast(
-                    {"type": "inv", "kind": "block", "hashes": [block.hash]})
-                self.node._persist()
-                return block.to_dict()
+                if self._mining:
+                    raise ValueError("A block is already being mined. Try again in a moment.")
+                self._mining = True
+            try:
+                async with self.lock:
+                    # Snapshot a candidate under lock, then mine PoW without
+                    # holding the mutation lock so other RPCs (getstate, send,
+                    # createwallet) stay responsive under load.
+                    block, selected = chain.prepare_mine()
+                    target = chain.target
+                await asyncio.to_thread(block.mine, target)
+                async with self.lock:
+                    try:
+                        chain.commit_mined_block(block, selected)
+                    except ValueError:
+                        # Tip moved or selection became invalid; mine a fresh
+                        # block synchronously under lock as a simple retry.
+                        block = await asyncio.to_thread(chain.mine)
+                    await self.node.broadcast(
+                        {"type": "inv", "kind": "block", "hashes": [block.hash]})
+                    self.node._persist()
+                    return block.to_dict()
+            finally:
+                self._mining = False
 
         if method == "getbalance":
             return chain.get_balance(params["address"])

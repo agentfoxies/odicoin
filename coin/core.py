@@ -363,7 +363,12 @@ class Blockchain:
         except ValueError:
             return self.create_wallet(name=self.miner)
 
-    def mine(self):
+    def prepare_mine(self):
+        """Select transactions and build an unmined block candidate.
+
+        Returns (block, selected_txs). The caller should mine the block's PoW
+        (CPU-bound) outside any mutation lock, then call commit_mined_block().
+        """
         if not self.chain:
             raise ValueError("chain is empty")
         self.expire_pending()
@@ -384,22 +389,26 @@ class Blockchain:
             total_bytes += sz
 
         total_fees = sum(tx.fee for tx in selected)
-        # add a zero-value second output with a per-block unique address,
-        # so each block's coinbase has a unique txid
         block_index = len(self.chain)
         reward = self._block_reward(block_index)
         coinbase_outputs = [(miner.address, reward + total_fees)]
         coinbase_outputs.append(("odc_cb_block_%d" % block_index, 0))
         coinbase = Transaction([], coinbase_outputs, 0)
         block = Block(
-            index=len(self.chain),
+            index=block_index,
             timestamp=time.time(),
             transactions=selected + [coinbase],
             previous_hash=self.chain[-1].hash,
         )
-        block.mine(self.target)
+        return block, selected
 
-        # validate against a *copy* of unspent, commit only on success
+    def commit_mined_block(self, block, selected):
+        """Validate and commit an already-mined block. Raises if the tip moved
+        or the block is no longer valid (e.g. a selected tx was spent)."""
+        if not self.chain:
+            raise ValueError("chain is empty")
+        if block.previous_hash != self.chain[-1].hash or block.index != len(self.chain):
+            raise ValueError("chain tip moved while mining; try again")
         utxo = {k: [dict(o) if o else None for o in v] for k, v in self.unspent.items()}
         self.validate_block(block, utxo)
         self.chain.append(block)
@@ -407,12 +416,16 @@ class Blockchain:
         self.unspent = utxo
         self._rebuild_address_index()
 
-        # keep anything that didn't fit / wasn't selected
         mined_ids = {tx.txid() for tx in selected}
         self.pending = [tx for tx in self.pending if tx.txid() not in mined_ids]
-        self._rebuild_pending()      # recompute pending_spent from what remains
+        self._rebuild_pending()
         self.adjust_difficulty()
         return block
+
+    def mine(self):
+        block, selected = self.prepare_mine()
+        block.mine(self.target)
+        return self.commit_mined_block(block, selected)
 
     def create_genesis(self):
         addr = self.config.get("genesis_address", "odc_genesis")
