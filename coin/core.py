@@ -93,17 +93,49 @@ class Transaction:
 
 
 class Wallet:
-    """A wallet: an ECDSA keypair; address is derived from the pubkey."""
+    """A wallet: an ECDSA keypair; address is derived from the pubkey.
 
-    def __init__(self, keypair, name=None):
+    `secret` is the stored secret value (plaintext hex or `enc:...` encrypted).
+    When a wallet is encrypted and no password is available, `keypair` is None
+    and the wallet can be used for balance/lookups but not for signing.
+    """
+
+    def __init__(self, keypair, name=None, secret=None, address=None):
         self.keypair = keypair
-        self.address = keypair.address()
-        self.secret = keypair.secret_hex()
+        if keypair is not None:
+            self.address = keypair.address()
+            self.secret = keypair.secret_hex() if secret is None else secret
+        else:
+            # Locked encrypted wallet: address/secret come from stored data.
+            if not address or not secret:
+                raise ValueError("locked wallet requires address and stored secret")
+            self.address = address
+            self.secret = secret
         self.name = name
 
     @classmethod
     def create(cls, name=None):
         return cls(KeyPair.generate(), name=name)
+
+    @property
+    def is_encrypted(self):
+        from .wallet_crypto import is_encrypted
+        return is_encrypted(self.secret)
+
+    def secret_hex(self, password=None):
+        """Return decrypted plaintext secret hex. Raises a clear error if the
+        wallet is encrypted and no password is available."""
+        from .wallet_crypto import decrypt_secret
+        return decrypt_secret(self.secret, password=password)
+
+    def require_keypair(self):
+        if self.keypair is None:
+            from .wallet_crypto import is_encrypted
+            if is_encrypted(self.secret):
+                raise ValueError(
+                    "wallet is encrypted — pass --wallet-password-file or run `coin wallet decrypt`")
+            raise ValueError("wallet keypair is unavailable")
+        return self.keypair
 
     def to_dict(self):
         data = {"address": self.address, "secret": self.secret}
@@ -113,7 +145,34 @@ class Wallet:
 
     @classmethod
     def from_dict(cls, data):
-        return cls(KeyPair.from_secret(data["secret"]), data.get("name"))
+        from .wallet_crypto import is_encrypted, decrypt_secret, get_password
+        secret = data["secret"]
+        name = data.get("name")
+        if is_encrypted(secret):
+            password = get_password()
+            if password:
+                plain = decrypt_secret(secret, password=password)
+                kp = KeyPair.from_secret(plain)
+                # Preserve the stored encrypted secret (do not leak plaintext).
+                w = cls(kp, name=name, secret=secret)
+                # Sanity check: address must match stored address if present.
+                stored_addr = data.get("address")
+                if stored_addr and stored_addr != w.address:
+                    raise ValueError("encrypted wallet address does not match secret")
+                return w
+            # No password: load as locked wallet (balance/lookups still work).
+            addr = data.get("address")
+            if not addr:
+                raise ValueError("encrypted wallet missing address field")
+            return cls(None, name=name, secret=secret, address=addr)
+        # Plaintext legacy wallet.
+        kp = KeyPair.from_secret(secret)
+        w = cls(kp, name=name, secret=secret)
+        stored_addr = data.get("address")
+        if stored_addr and stored_addr != w.address:
+            # Keep old behavior tolerant? No, better be strict.
+            raise ValueError("wallet address does not match secret")
+        return w
 
 
 class Block:
@@ -216,6 +275,12 @@ class Blockchain:
 
     def create_wallet(self, name=None):
         wallet = Wallet.create(name=name)
+        # If a wallet password is configured (encrypted-wallet mode), store new
+        # wallets encrypted at rest while keeping the keypair usable in memory.
+        from .wallet_crypto import get_password, is_encrypted, encrypt_secret
+        pw = get_password()
+        if pw and not is_encrypted(wallet.secret):
+            wallet.secret = encrypt_secret(wallet.secret, pw)
         self.wallets[wallet.address] = wallet
         return wallet
 
@@ -344,10 +409,10 @@ class Blockchain:
 
         # sign each input with the pubkey of the address that owns it
         sighash = tx.sighash()
+        kp = sender_w.require_keypair()
         for i, inp in enumerate(tx.inputs):
-            w = self.get_wallet(address=sender_w.address)
-            inp["pubkey"] = w.keypair.pubkey_hex()
-            inp["sig"] = w.keypair.sign(sighash)
+            inp["pubkey"] = kp.pubkey_hex()
+            inp["sig"] = kp.sign(sighash)
 
         if not self.admit_to_mempool(tx):
             raise ValueError("mempool full: fee rate too low to enter")

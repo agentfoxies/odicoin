@@ -1,7 +1,9 @@
 """Command line interface for the tiny proof-of-work coin."""
 
 import argparse
+import getpass
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -19,7 +21,35 @@ def default_chain_path():
     return BASE_DIR / "blockchain.json"
 
 
+def _wallet_password_from_args(args):
+    pw_file = getattr(args, "wallet_password_file", None)
+    if pw_file:
+        return Path(pw_file).read_text(encoding="utf-8").rstrip("\n").rstrip("\r")
+    return os.environ.get("ODC_WALLET_PASSWORD")
+
+
+def _set_wallet_password(args):
+    from .wallet_crypto import set_password
+    pw = _wallet_password_from_args(args)
+    if pw:
+        set_password(pw)
+        return pw
+    return None
+
+
+def _prompt_password(confirm=False):
+    pw = getpass.getpass("Wallet password: ")
+    if not pw:
+        raise SystemExit("password cannot be empty")
+    if confirm:
+        pw2 = getpass.getpass("Confirm wallet password: ")
+        if pw != pw2:
+            raise SystemExit("passwords do not match")
+    return pw
+
+
 def open_chain(args):
+    _set_wallet_password(args)
     config = load_config()
     path = Path(getattr(args, "file", None) or default_chain_path())
     if path.exists():
@@ -31,6 +61,52 @@ def open_chain(args):
 
 
 def cmd_wallet(args):
+    from .wallet_crypto import encrypt_secret, decrypt_secret, is_encrypted, set_password
+
+    if args.action == "encrypt":
+        path = Path(getattr(args, "file", None) or default_chain_path())
+        if not path.exists():
+            raise SystemExit("no chain file found: %s" % path)
+        data = json.loads(path.read_text())
+        wallets = data.get("wallets", [])
+        if not wallets:
+            raise SystemExit("no wallets to encrypt")
+        if all(is_encrypted(w.get("secret", "")) for w in wallets):
+            print("All wallets are already encrypted.")
+            return
+        pw = _wallet_password_from_args(args) or _prompt_password(confirm=True)
+        changed = 0
+        for w in wallets:
+            sec = w.get("secret", "")
+            if not is_encrypted(sec):
+                w["secret"] = encrypt_secret(sec, pw)
+                changed += 1
+        path.write_text(json.dumps(data, indent=2))
+        print("Encrypted %d wallet(s) in %s" % (changed, path))
+        return
+
+    if args.action == "decrypt":
+        path = Path(getattr(args, "file", None) or default_chain_path())
+        if not path.exists():
+            raise SystemExit("no chain file found: %s" % path)
+        data = json.loads(path.read_text())
+        wallets = data.get("wallets", [])
+        if not wallets:
+            raise SystemExit("no wallets to decrypt")
+        if not any(is_encrypted(w.get("secret", "")) for w in wallets):
+            print("Wallets are not encrypted.")
+            return
+        pw = _wallet_password_from_args(args) or _prompt_password(confirm=False)
+        changed = 0
+        for w in wallets:
+            sec = w.get("secret", "")
+            if is_encrypted(sec):
+                w["secret"] = decrypt_secret(sec, password=pw)
+                changed += 1
+        path.write_text(json.dumps(data, indent=2))
+        print("Decrypted %d wallet(s) in %s" % (changed, path))
+        return
+
     chain, path = open_chain(args)
     if args.action == "new":
         wallet = chain.create_wallet(name=args.name)
@@ -38,14 +114,19 @@ def cmd_wallet(args):
         print("  name: %s" % (wallet.name or "-"))
         print("  address: %s" % wallet.address)
         print("  secret: %s" % wallet.secret)
-    else:
-        if not chain.wallets:
-            print("No wallets.")
-            return
-        for wallet in chain.wallets.values():
-            print("%s  name=%s  balance=%d"
-                  % (wallet.address, wallet.name or "-", chain.get_balance(wallet.address)))
-    chain.save(path)
+        if wallet.is_encrypted:
+            print("  (stored encrypted)")
+        chain.save(path)
+        return
+
+    # list
+    if not chain.wallets:
+        print("No wallets.")
+        return
+    for wallet in chain.wallets.values():
+        locked = " locked" if wallet.is_encrypted and wallet.keypair is None else ""
+        print("%s  name=%s  balance=%d%s"
+              % (wallet.address, wallet.name or "-", chain.get_balance(wallet.address), locked))
 
 
 def cmd_send(args):
@@ -218,7 +299,7 @@ def cmd_pos(args):
                 "is stopped: python3 -m coin wallet new --name %s"
                 % (merchant_name, path, merchant_name))
 
-    kp = KeyPair.from_secret(merchant_wallet.secret)
+    kp = merchant_wallet.require_keypair()
     merchant_pubkey_hex = kp.pubkey_hex()
 
     print("Merchant address: %s" % merchant_wallet.address)
@@ -264,8 +345,9 @@ def cmd_sweep(args):
         merchant_name = args.merchant or "merchant"
         merchant_wallet = chain.get_wallet(name=merchant_name)
 
-    kp_master = KeyPair.from_secret(merchant_wallet.secret)
+    kp_master = merchant_wallet.require_keypair()
     merchant_pubkey_hex = kp_master.pubkey_hex()
+    merchant_secret = merchant_wallet.secret_hex()
 
     store = InvoiceStore(
         path.parent / "invoices.json",
@@ -281,7 +363,7 @@ def cmd_sweep(args):
         status = invoice_status(chain, inv, min_confirmations=1)
         if status["status"] != "paid":
             continue
-        child_secret = derive_child_private(merchant_wallet.secret, inv.index)
+        child_secret = derive_child_private(merchant_secret, inv.index)
         child_kp = KeyPair.from_secret(child_secret)
         if child_kp.address() != inv.address:
             print("WARNING: derivation mismatch for invoice %s" % inv.id)
@@ -315,9 +397,10 @@ def build_parser():
     )
     sub = parser.add_subparsers(dest="command")
 
-    p = sub.add_parser("wallet", help="create or list wallets")
-    p.add_argument("action", choices=["new", "list"])
+    p = sub.add_parser("wallet", help="create/list/encrypt/decrypt wallets")
+    p.add_argument("action", choices=["new", "list", "encrypt", "decrypt"])
     p.add_argument("--name")
+    p.add_argument("--wallet-password-file", help="file containing wallet password")
     p.add_argument("--file")
 
     p = sub.add_parser("send")
@@ -325,6 +408,7 @@ def build_parser():
     p.add_argument("recipient")
     p.add_argument("amount")
     p.add_argument("--fee", type=int, default=0)
+    p.add_argument("--wallet-password-file", help="file containing wallet password")
     p.add_argument("--file")
 
     p = sub.add_parser("mine")
@@ -353,6 +437,7 @@ def build_parser():
                    help="RPC port for mine/balance (0 disables)")
     p.add_argument("--tor", help="hidden service directory (prints onion address)")
     p.add_argument("--tor-proxy", help="SOCKS5 proxy host:port for .onion peers (e.g. 127.0.0.1:9050)")
+    p.add_argument("--wallet-password-file", help="file containing wallet password (for encrypted wallets)")
     p.add_argument("--file")
 
     def add_web_args(p):
@@ -362,6 +447,7 @@ def build_parser():
         p.add_argument("--merchant-address", help="explicit merchant address")
         p.add_argument("--rpc", default="127.0.0.1:8433",
                        help="node RPC host:port (default 127.0.0.1:8433)")
+        p.add_argument("--wallet-password-file", help="file containing wallet password (for encrypted wallets)")
         p.add_argument("--file")
 
     p = sub.add_parser(
@@ -375,6 +461,7 @@ def build_parser():
     p.add_argument("--merchant", help="merchant wallet name (default: merchant)")
     p.add_argument("--merchant-address", help="explicit merchant address")
     p.add_argument("--fee", type=int, default=1)
+    p.add_argument("--wallet-password-file", help="file containing wallet password")
     p.add_argument("--file")
 
     return parser

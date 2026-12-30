@@ -786,13 +786,14 @@ class PaymentHTTPHandler(BaseHTTPRequestHandler):
             with srv.store_lock:
                 invs = list(srv.store.all())
             txs = []
+            merchant_secret = merchant.secret_hex()
             for inv in invs:
                 if inv.index is None:
                     continue  # legacy invoice, no HD child secret
                 if invoice_status(chain, inv, 1).get("status") != "paid":
                     continue
                 try:
-                    child_secret = derive_child_private(merchant.secret, inv.index)
+                    child_secret = derive_child_private(merchant_secret, inv.index)
                 except ValueError:
                     continue
                 child_kp = KeyPair.from_secret(child_secret)
