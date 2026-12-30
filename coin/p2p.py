@@ -7,11 +7,16 @@ Messages:
   block     {block: {...}}
   tx        {tx: {...}}
   getblocks {from_height}
+  getheaders {locator, max}
+  headers   {headers: [...]}
+  getaddr   {}
+  addr      {peers: [{host, port, ts}]}
 """
 import asyncio
 import json
 import logging
 import os
+import time
 from pathlib import Path
 
 from .core import Blockchain, Block, Transaction
@@ -21,6 +26,9 @@ log = logging.getLogger("p2p")
 MAX_ORPHANS = 100
 BAD_BLOCK_PENALTY = 1
 BAN_THRESHOLD = 10
+MAX_ADDRS = 1000
+MAX_ADDR_MSG = 200
+MAX_PEERS = 16
 
 
 class Peer:
@@ -75,14 +83,35 @@ class Peer:
                 pass
 
 
+def _normalize_peer_addr(host, port):
+    host = str(host or "").strip().lower()
+    if not host or len(host) > 255:
+        return None
+    if any(ch.isspace() for ch in host) or any(ch in host for ch in ":/\\#?@"):
+        # allow IPv6 literals only in bracketless form? keep simple: reject
+        # ambiguous forms; onion/hostname/ipv4 are fine.
+        return None
+    try:
+        port = int(port)
+    except (TypeError, ValueError):
+        return None
+    if port <= 0 or port > 65535:
+        return None
+    return (host, port)
+
+
 class Node:
     def __init__(self, chain: Blockchain, port=8333, peers=(), chain_path=None,
                  rpc_port=None, mempool_prune_interval=60, tx_rebroadcast_interval=30,
                  tor_proxy=None, seed_reconnect_interval=15.0,
-                 seed_connect_timeout=90.0):
+                 seed_connect_timeout=90.0, peers_path=None):
         self.chain = chain
         self.port = port
-        self.seed_peers = list(peers)
+        self.seed_peers = []
+        for host, port in peers:
+            addr = _normalize_peer_addr(host, port)
+            if addr:
+                self.seed_peers.append(addr)
         self.seed_reconnect_interval = seed_reconnect_interval
         self.seed_connect_timeout = seed_connect_timeout
         self._seed_connecting = set()   # seed peers with a dial in progress
@@ -91,6 +120,8 @@ class Node:
         self.tx_cache = {}         # txid -> Transaction
         self.seen_tx = set()
         self.chain_path = chain_path
+        self.peers_path = peers_path or (
+            str(Path(chain_path).with_name("peers.json")) if chain_path else None)
         self.rpc_port = rpc_port
         self.rpc_server = None
         self.mempool_prune_interval = mempool_prune_interval
@@ -98,6 +129,13 @@ class Node:
         self.tor_proxy = tor_proxy
         self._dirty = False          # chain changes not yet written to disk
         self._own_mtime = 0.0        # last mtime written by this node
+        # Known peer addresses for PEX. Seeds are always included; discovered
+        # peers are learned from addr messages and successful dials.
+        self.known_peers = {}      # (host, port) -> {"ts": float, "seed": bool}
+        now = time.time()
+        for addr in self.seed_peers:
+            self.known_peers[addr] = {"ts": now, "seed": True}
+        self._load_known_peers()
 
     async def start(self):
         server = await asyncio.start_server(self._accept, "0.0.0.0", self.port, limit=4 * 1024 * 1024)
@@ -108,6 +146,7 @@ class Node:
             await self.rpc_server.start()
         if self.seed_peers:
             asyncio.create_task(self._maintain_seed_peers())
+        asyncio.create_task(self._maintain_discovered_peers())
         if self.chain_path:
             asyncio.create_task(self._watch_file())
         asyncio.create_task(self._rebroadcast_txs())
@@ -152,7 +191,52 @@ class Node:
         finally:
             self._seed_connecting.discard(key)
 
+    async def _maintain_discovered_peers(self):
+        """Opportunistically connect to peers learned via PEX when we are
+        below the peer cap. Seeds are handled separately and retried forever."""
+        while True:
+            await asyncio.sleep(max(5.0, self.seed_reconnect_interval))
+            if len(self.peers) >= MAX_PEERS:
+                continue
+            candidates = []
+            for (host, port), meta in self.known_peers.items():
+                if meta.get("seed"):
+                    continue
+                if (host, port) in self._seed_connecting:
+                    continue
+                if any(p.host == host and p.port == port for p in self.peers):
+                    continue
+                candidates.append(((host, port), meta.get("ts", 0)))
+            # Prefer recently seen addresses.
+            candidates.sort(key=lambda x: x[1], reverse=True)
+            for (host, port), _ in candidates[: max(0, MAX_PEERS - len(self.peers))]:
+                if len(self.peers) >= MAX_PEERS:
+                    break
+                asyncio.create_task(self._dial_discovered(host, port))
+
+    async def _dial_discovered(self, host, port):
+        key = (host, port)
+        if key in self._seed_connecting:
+            return
+        self._seed_connecting.add(key)
+        try:
+            await asyncio.wait_for(self.connect_to(host, port),
+                                   timeout=min(30.0, self.seed_connect_timeout))
+            log.info("connected to discovered peer %s:%d", host, port)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            log.debug("connect discovered %s:%d failed: %s", host, port, e)
+        finally:
+            self._seed_connecting.discard(key)
+
     async def connect_to(self, host, port):
+        addr = _normalize_peer_addr(host, port)
+        if addr is None:
+            raise ValueError("invalid peer address %r:%r" % (host, port))
+        host, port = addr
+        if any(p.host == host and p.port == port for p in self.peers):
+            return None
         if host.endswith(".onion") and self.tor_proxy:
             from .tor import socks5_connect
             reader, writer = await socks5_connect(
@@ -172,6 +256,7 @@ class Node:
             except Exception:
                 pass
             raise
+        self._note_peer_addr(host, port)
         asyncio.create_task(peer.read_loop())
         return peer
 
@@ -200,6 +285,10 @@ class Node:
             await self._on_getheaders(peer, msg)
         elif t == "headers":
             await self._on_headers(peer, msg)
+        elif t == "getaddr":
+            await self._on_getaddr(peer, msg)
+        elif t == "addr":
+            await self._on_addr(peer, msg)
 
     async def _send_getheaders(self, peer):
         """Ask peer for headers after our tip, or after the header stream we
@@ -216,6 +305,12 @@ class Node:
         peer._sync_tip = None
         peer._sync_tip_index = None
         peer._sync_target = None
+        # Share known peer addresses (PEX) so the network can grow past the
+        # initial seed list.
+        try:
+            await peer.send({"type": "getaddr"})
+        except Exception:
+            pass
         if peer.height > len(self.chain.chain):
             await self._send_getheaders(peer)
 
@@ -316,6 +411,98 @@ class Node:
             tx = self.tx_cache.get(h)
             if tx:
                 await peer.send({"type": "tx", "tx": tx.to_dict()})
+
+    # ---------- peer exchange (PEX) ----------
+
+    def _load_known_peers(self):
+        if not self.peers_path:
+            return
+        path = Path(self.peers_path)
+        try:
+            data = json.loads(path.read_text())
+        except Exception:
+            return
+        for item in data if isinstance(data, list) else data.get("peers", []):
+            if not isinstance(item, dict):
+                continue
+            addr = _normalize_peer_addr(item.get("host"), item.get("port"))
+            if not addr:
+                continue
+            meta = self.known_peers.setdefault(addr, {"ts": 0.0, "seed": False})
+            try:
+                meta["ts"] = max(float(meta.get("ts", 0.0)), float(item.get("ts", 0.0)))
+            except (TypeError, ValueError):
+                pass
+        self._prune_known_peers()
+
+    def _save_known_peers(self):
+        if not self.peers_path:
+            return
+        path = Path(self.peers_path)
+        try:
+            rows = [{"host": h, "port": p, "ts": m.get("ts", 0), "seed": bool(m.get("seed"))}
+                    for (h, p), m in sorted(self.known_peers.items(),
+                                            key=lambda x: x[1].get("ts", 0), reverse=True)]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(rows[:MAX_ADDRS], indent=2))
+        except OSError:
+            pass
+
+    def _prune_known_peers(self):
+        if len(self.known_peers) <= MAX_ADDRS:
+            return
+        keep = sorted(self.known_peers.items(), key=lambda x: (x[1].get("seed"), x[1].get("ts", 0)), reverse=True)
+        self.known_peers = dict(keep[:MAX_ADDRS])
+
+    def _note_peer_addr(self, host, port, ts=None, seed=False):
+        addr = _normalize_peer_addr(host, port)
+        if not addr:
+            return False
+        host, port = addr
+        # Never record our own obvious listening endpoint.
+        if port == self.port and host in ("127.0.0.1", "localhost", "0.0.0.0"):
+            return False
+        meta = self.known_peers.setdefault(addr, {"ts": 0.0, "seed": False})
+        meta["ts"] = max(float(meta.get("ts", 0.0)), float(ts or time.time()))
+        meta["seed"] = bool(meta.get("seed") or seed)
+        self._prune_known_peers()
+        self._save_known_peers()
+        return True
+
+    async def _on_getaddr(self, peer, msg):
+        rows = []
+        for (host, port), meta in sorted(self.known_peers.items(),
+                                         key=lambda x: x[1].get("ts", 0), reverse=True):
+            if peer.host == host and peer.port == port:
+                continue
+            rows.append({"host": host, "port": port, "ts": int(meta.get("ts", 0))})
+            if len(rows) >= MAX_ADDR_MSG:
+                break
+        await peer.send({"type": "addr", "peers": rows})
+
+    async def _on_addr(self, peer, msg):
+        rows = msg.get("peers") or []
+        if not isinstance(rows, list):
+            return
+        added = 0
+        for item in rows[:MAX_ADDR_MSG]:
+            if not isinstance(item, dict):
+                continue
+            addr = _normalize_peer_addr(item.get("host"), item.get("port"))
+            if not addr:
+                continue
+            host, port = addr
+            if any(p.host == host and p.port == port for p in self.peers):
+                self._note_peer_addr(host, port, ts=item.get("ts"))
+                continue
+            if self._note_peer_addr(host, port, ts=item.get("ts")):
+                added += 1
+                # Opportunistically connect when we are short on peers.
+                if len(self.peers) < MAX_PEERS and (host, port) not in self._seed_connecting:
+                    if (host, port) not in [(h, p) for h, p in self.seed_peers]:
+                        asyncio.create_task(self._dial_discovered(host, port))
+        if added:
+            log.info("learned %d peer addresses via PEX (known=%d)", added, len(self.known_peers))
 
     def _penalize(self, peer, reason):
         peer.score += BAD_BLOCK_PENALTY

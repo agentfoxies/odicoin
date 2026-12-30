@@ -10,3 +10,6 @@ dist/
 
 # Local chain backups (contain private keys - never commit)
 backups/
+
+# Local peer-discovery state
+peers.json

@@ -25,7 +25,8 @@ It implements:
   rescaled so blocks target ~`block_time` seconds
 - **Halving**: block reward halves every `halving_interval` blocks
 - **P2P networking**: asyncio TCP, newline-delimited JSON, header-first sync,
-  longest-valid-chain fork choice, reorg support
+  longest-valid-chain fork choice, reorg support, seed-peer auto-reconnect,
+  peer exchange (PEX)
 - **Payment protocol**: `odc:` URIs, merchant invoices, and a minimal POS server
 
 ## Files
@@ -49,17 +50,15 @@ It implements:
 
 ## Running a node
 
-    git clone https://github.com/agentfoxies/odicoin.git
-    cd odicoin
-    python3 -m pip install ecdsa
+```bash
+git clone https://github.com/agentfoxies/odicoin.git
+cd odicoin && python3 -m pip install ecdsa
+python3 -m coin serve --port 8333 --rpc-port 8433 --peer $(grep -Eo '[a-z2-7]{56}\.onion:[0-9]+' SEEDS.md | paste -sd, -)
+```
 
-That's the only dependency. Then:
-
-    python3 -m coin wallet new --name yourname
-    python3 -m coin serve --port 8333 --rpc-port 8433 --peer <seed>.onion:8333
-
-The current seed address is in [SEEDS.md](SEEDS.md). See `## P2P nodes`
-below for Tor installation.
+That's the only dependency. The command above connects to every seed listed in
+[SEEDS.md](SEEDS.md). Full step-by-step (Tor setup, dashboard, running a public
+seed): [RUN-A-NODE.md](RUN-A-NODE.md).
 
 You can mine, send, and use the payment protocol from inside the `odicoin/`
 folder. No installation step is needed — `python3 -m coin` finds the package
@@ -105,19 +104,27 @@ Output:
 
 Share that address (put it in SEEDS.md).
 
-### Connect to a seed
+### Connect to seeds
 
     python3 -m coin serve --port 8334 --rpc-port 8434 \
-        --peer <seed>.onion:8333
+        --peer seed1.onion:8333,seed2.onion:8333
+
+`--peer` accepts a comma-separated list and can be repeated. Use the full
+seed list from [SEEDS.md](SEEDS.md) so your node is not tied to one machine.
 
 When `--peer` is a `.onion` address and `--tor-proxy` is not given,
 Odicoin **auto-uses** `127.0.0.1:9050` (Tor's default port). No extra
 flag needed if Tor is running on the default port.
 
-Seed peers are retried automatically every 15 seconds: if the seed is down
+Seed peers are retried automatically every 15 seconds: if a seed is down
 when this node starts, or restarts / drops the connection later, the node
 keeps dialing it in the background and reconnects on its own. There is no
 need to restart a node just because it shows `0 peers`.
+
+Nodes also exchange peer addresses (PEX): once connected to any node, they
+learn other known nodes and persist them in `peers.json` next to
+`blockchain.json`. This means the network can grow past the hardcoded seed
+list.
 
 If your Tor SOCKS5 is on a different port, pass `--tor-proxy`:
 
@@ -177,6 +184,18 @@ so you don't have to keep typing the `serve` / `web` commands.
   `packaging/build_all.sh` (macOS needs Xcode command line tools; the Windows
   cross-compile needs `brew install mingw-w64`).
 
+## Contributing / decentralizing
+
+- [RUN-A-NODE.md](RUN-A-NODE.md) — run a node in 3 commands.
+- [CONTRIBUTING.md](CONTRIBUTING.md) — how to help (run a node/seed, report bugs, PRs).
+- [SEEDS.md](SEEDS.md) — the seed list (add yours via PR).
+- [WHITEPAPER.md](WHITEPAPER.md) — design and supply schedule.
+- [TRADES.md](TRADES.md) — public log of real-world ODC trades.
+
+To publish a release: tag a version (e.g. `v1.0.0`), attach
+`dist/Odicoin.dmg`, `dist/Odicoin-Windows.zip`, and a SHA-256 checksum file,
+and include the seed list / run-a-node instructions in the release notes.
+
 ## Web dashboard (wallet + merchant POS)
 
 Keep the node running and start the web dashboard in another terminal:
@@ -228,9 +247,10 @@ Node RPC also has `listwallets` and `createwallet` (`{name}`).
 
 ### Inviting other people
 
-Anyone can join by running their own node that dials the Mac's onion seed
-(the Windows launcher already has that seed built in) and opening their own
-dashboard:
+Anyone can join by running their own node and opening their own dashboard. The
+short version is in [RUN-A-NODE.md](RUN-A-NODE.md).
+
+For a Windows friend:
 
 1. Install Python 3 (`python -m pip install ecdsa`) and git.
 2. Get the code and the Windows launchers:
@@ -249,9 +269,10 @@ Each person's wallets and keys live only in their own `blockchain.json`.
 for every wallet on that machine. Share addresses / `odc:` URIs or the code
 and launchers instead.
 
-Everyone depends on the Mac seed being online with Tor running (it is the
-single entry point), so for a real multi-person network add more seeds and
-automatic peer discovery first.
+The network is healthiest when several independent seeds are online (see
+[SEEDS.md](SEEDS.md)). Nodes auto-retry seeds and use PEX to discover other
+peers, but adding more real seed operators is still the main decentralization
+step.
 
 ## Quickstart
 

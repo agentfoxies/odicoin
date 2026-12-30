@@ -130,6 +130,22 @@ def cmd_load(args):
     print("Loaded chain with %d blocks from %s" % (len(chain.chain), path))
 
 
+def _parse_peer_arg(value):
+    """Parse a peer string: host:port or [host]:port, or comma/space-separated list."""
+    peers = []
+    for part in str(value).replace(",", " ").split():
+        part = part.strip()
+        if not part:
+            continue
+        if part.startswith("[") and "]:" in part:
+            host, port = part.rsplit("]:", 1)
+            host = host[1:]
+        else:
+            host, port = part.rsplit(":", 1)
+        peers.append((host.strip(), int(port.strip())))
+    return peers
+
+
 def cmd_serve(args):
     import logging
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
@@ -138,8 +154,15 @@ def cmd_serve(args):
     chain, path = open_chain(args)
     peers = []
     for p in args.peer or []:
-        host, port = p.rsplit(":", 1)
-        peers.append((host, int(port)))
+        peers.extend(_parse_peer_arg(p))
+    # de-dupe while preserving order
+    seen = set()
+    deduped = []
+    for hp in peers:
+        if hp not in seen:
+            seen.add(hp)
+            deduped.append(hp)
+    peers = deduped
 
     # Auto-default Tor proxy when any peer is a .onion address
     tor_proxy = None
@@ -154,6 +177,8 @@ def cmd_serve(args):
         tor_proxy = ("127.0.0.1", 9050)
         print("Tor proxy auto-set to 127.0.0.1:9050 "
               "(override with --tor-proxy HOST:PORT)")
+    if peers:
+        print("Seed peers: " + ", ".join("%s:%s" % hp for hp in peers))
 
     if getattr(args, "tor", None):
         from .tor import read_onion_hostname
@@ -322,7 +347,8 @@ def build_parser():
 
     p = sub.add_parser("serve", help="run a P2P node")
     p.add_argument("--port", type=int, default=8333)
-    p.add_argument("--peer", action="append", help="host:port of a peer")
+    p.add_argument("--peer", action="append",
+                   help="seed peer host:port (repeatable; comma-separated list allowed)")
     p.add_argument("--rpc-port", type=int, default=8433,
                    help="RPC port for mine/balance (0 disables)")
     p.add_argument("--tor", help="hidden service directory (prints onion address)")

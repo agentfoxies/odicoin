@@ -20,6 +20,7 @@
 #include <string.h>
 #include <ctype.h>
 
+/* Comma-separated seed peers. Add more seeds here as the network grows. */
 #define ONION "zfqwoqovfj3krfe7vqy7b3kpfiqoeupppg72yxjmukcqi2eg5w4mx4qd.onion:8333"
 #define NODE_PORT 8334
 #define RPC_PORT 8434
