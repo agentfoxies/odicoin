@@ -127,6 +127,22 @@ If your Tor SOCKS5 is on a different port, pass `--tor-proxy`:
     # terminal 3 — mine, then verify sync
     python3 -m coin mine --rpc 127.0.0.1:8433
     python3 -c "import json; d=json.load(open('blockchain.json')); print('height:', len(d['chain']))"
+
+### Syncing a node that is stuck on its own fork
+
+If a node mined while disconnected, it has its own shorter chain. Once it
+connects to a node with a longer chain, `serve` follows that chain's headers
+from the common ancestor and reorgs automatically. In the logs you will see
+`-> sidechain` for the incoming fork blocks, then `-> reorg`, then `-> tip` as
+the rest of the chain is applied.
+
+Consensus parameters (including `block_max_bytes`) are stored inside
+`blockchain.json` when a chain is created; `config.json` only seeds new
+chains. Changing `config.json` does not change an existing chain file. If a
+node's chain file was created with different parameters than the network,
+stop the node, back up `blockchain.json`, and update its `"config"` object to
+match the network before syncing.
+
 ## Quickstart
 
 ```bash

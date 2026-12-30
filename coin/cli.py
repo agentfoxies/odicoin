@@ -169,6 +169,9 @@ def cmd_serve(args):
         asyncio.run(node.start())
     except KeyboardInterrupt:
         print("\nshutting down")
+    finally:
+        if node._dirty:
+            node._persist()
 
 
 def cmd_pos(args):

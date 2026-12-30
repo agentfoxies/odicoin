@@ -30,6 +30,9 @@ class Peer:
         self.best_hash = None
         self.score = 0
         self.banned = False
+        self._sync_tip = None        # last header hash accepted from this peer
+        self._sync_tip_index = None  # its block index
+        self._sync_target = None     # last block body awaited in current batch
 
     async def send(self, msg):
         try:
@@ -56,6 +59,9 @@ class Peer:
                 except json.JSONDecodeError:
                     continue
                 await self.node.handle(self, msg)
+                # Let other tasks (RPC, other peers, periodic flush) run even
+                # while a large block batch is already buffered.
+                await asyncio.sleep(0)
         except (ConnectionResetError, BrokenPipeError, asyncio.CancelledError):
             pass
         finally:
@@ -84,6 +90,8 @@ class Node:
         self.mempool_prune_interval = mempool_prune_interval
         self.tx_rebroadcast_interval = tx_rebroadcast_interval
         self.tor_proxy = tor_proxy
+        self._dirty = False          # chain changes not yet written to disk
+        self._own_mtime = 0.0        # last mtime written by this node
 
     async def start(self):
         server = await asyncio.start_server(self._accept, "0.0.0.0", self.port, limit=4 * 1024 * 1024)
@@ -101,6 +109,7 @@ class Node:
             asyncio.create_task(self._watch_file())
         asyncio.create_task(self._rebroadcast_txs())
         asyncio.create_task(self._expire_mempool())
+        asyncio.create_task(self._persist_periodic())
         async with server:
             await server.serve_forever()
 
@@ -149,13 +158,23 @@ class Node:
         elif t == "headers":
             await self._on_headers(peer, msg)
 
+    async def _send_getheaders(self, peer):
+        """Ask peer for headers after our tip, or after the header stream we
+        are already following from it (which may be a longer fork)."""
+        locator = [b.hash for b in self.chain.chain[-10:]]
+        tip = getattr(peer, "_sync_tip", None)
+        if tip and tip not in locator:
+            locator.append(tip)
+        await peer.send({"type": "getheaders", "locator": locator, "max": 2000})
+
     async def _on_version(self, peer, msg):
         peer.height = msg.get("height", 0)
         peer.best_hash = msg.get("best_hash")
+        peer._sync_tip = None
+        peer._sync_tip_index = None
+        peer._sync_target = None
         if peer.height > len(self.chain.chain):
-            locator = [b.hash for b in self.chain.chain[-10:]]  # last 10 hashes
-            await peer.send({"type": "getheaders",
-                             "locator": locator, "max": 2000})
+            await self._send_getheaders(peer)
 
     async def _on_getblocks(self, peer, msg):
         start = max(0, int(msg.get("from_height", 0)))
@@ -178,37 +197,61 @@ class Node:
         headers = msg.get("headers", [])
         if not headers:
             return
-        # verify each header: PoW + chain link
-        prev_hash = self.chain.chain[-1].hash if self.chain.chain else None
+        # Continue this peer's header stream where we left off. For a fresh
+        # stream the batch either extends our tip, forks off any block we
+        # already know, or (when the peer matched none of our locator, e.g.
+        # we are on a divergent fork) starts at the common genesis block.
+        sync_tip = getattr(peer, "_sync_tip", None)
+        start = 0
+        if sync_tip is not None:
+            prev_hash = sync_tip
+            next_index = peer._sync_tip_index + 1
+        elif self.chain.chain and headers[0].get("hash") == self.chain.chain[0].hash:
+            prev_hash = self.chain.chain[0].hash
+            next_index = 1
+            start = 1
+        else:
+            prev_hash = headers[0].get("previous_hash")
+            anchor = self.chain.blocks_by_hash.get(prev_hash)
+            if anchor is None:
+                return
+            next_index = anchor.index + 1
+
+        # verify each header: PoW + chain link + index
         need_blocks = []
-        for h in headers:
-            if not prev_hash or h.get("previous_hash") != prev_hash:
-                # allow connecting to our tip if the first header extends it
-                if prev_hash and h.get("previous_hash") != prev_hash:
+        last_hash = None
+        last_index = None
+        for h in headers[start:]:
+            if h.get("previous_hash") != prev_hash or h.get("index") != next_index:
+                break
+            if h.get("hash") not in self.chain.blocks_by_hash:
+                # verify PoW: int(hash) < target
+                try:
+                    h_int = int(h["hash"], 16)
+                except (KeyError, TypeError, ValueError):
                     break
-            if h.get("hash") in self.chain.blocks_by_hash:
-                prev_hash = h["hash"]
-                continue
-            # verify PoW: int(hash) < target
-            try:
-                h_int = int(h["hash"], 16)
                 if h_int >= self.chain.target:
                     # allow legacy-static-difficulty headers
                     initial = self.chain._initial_target() if hasattr(self.chain, "_initial_target") else self.chain.target
                     if h_int >= initial:
                         break
-            except Exception:
-                break
-            need_blocks.append(h)
+                need_blocks.append(h)
             prev_hash = h["hash"]
+            next_index += 1
+            last_hash = h["hash"]
+            last_index = h["index"]
+        if last_hash is None:
+            return
+        peer._sync_tip = last_hash
+        peer._sync_tip_index = last_index
         peer._sync_target = need_blocks[-1]["hash"] if need_blocks else None
+        log.info("headers -> %d (requesting %d blocks)", last_index, len(need_blocks))
         # request bodies
         for h in need_blocks[:2000]:
             await peer.send({"type": "getdata", "kind": "block", "hash": h["hash"]})
         # if all headers were already known but peer is ahead, keep going
         if not need_blocks and peer.height > len(self.chain.chain):
-            locator = [b.hash for b in self.chain.chain[-10:]]
-            await peer.send({"type": "getheaders", "locator": locator, "max": 2000})
+            await self._send_getheaders(peer)
 
     async def _on_inv(self, peer, msg):
         kind = msg.get("kind", "block")
@@ -249,7 +292,7 @@ class Node:
             self._penalize(peer, "malformed block")
             return
         result = self.chain.add_block(block)
-        log.info("block %s → %s", block.hash[:12], result)
+        log.info("block %s -> %s", block.hash[:12], result)
         if result == "invalid":
             self._penalize(peer, "invalid block")
             return
@@ -266,15 +309,26 @@ class Node:
                 exclude=peer,
             )
             await self._drain_orphans()
-            self._persist()
+            self._dirty = True
+            # Persist on every live block, but during catch-up let the
+            # periodic flush save instead of rewriting the whole chain
+            # file for each of thousands of blocks.
+            if peer.height <= len(self.chain.chain) or result == "reorg":
+                self._persist()
             # continue header sync when we finished the current batch
             if peer.height > len(self.chain.chain):
                 target = getattr(peer, "_sync_target", None)
-                if target is None or block.hash == target or target in self.chain.blocks_by_hash:
+                if target is not None and (block.hash == target or target in self.chain.blocks_by_hash):
                     peer._sync_target = None
-                    locator = [b.hash for b in self.chain.chain[-10:]]
-                    await peer.send({"type": "getheaders",
-                                     "locator": locator, "max": 2000})
+                    await self._send_getheaders(peer)
+            return
+        if result == "sidechain":
+            # A fork block was stored. Once the batch target is in, pull the
+            # next header batch so the longer fork can win.
+            target = getattr(peer, "_sync_target", None)
+            if target is not None and (block.hash == target or target in self.chain.blocks_by_hash):
+                peer._sync_target = None
+                await self._send_getheaders(peer)
 
     async def _on_tx(self, peer, msg):
         try:
@@ -304,6 +358,17 @@ class Node:
     def _persist(self):
         if self.chain_path:
             self.chain.save(self.chain_path)
+            try:
+                self._own_mtime = os.stat(self.chain_path).st_mtime
+            except OSError:
+                pass
+        self._dirty = False
+
+    async def _persist_periodic(self):
+        while True:
+            await asyncio.sleep(5)
+            if self._dirty:
+                self._persist()
 
     async def _rebroadcast_txs(self):
         while True:
@@ -334,7 +399,7 @@ class Node:
                     continue
                 del self.orphans[ph]
                 result = self.chain.add_block(orphan)
-                log.info("orphan %s → %s", orphan.hash[:12], result)
+                log.info("orphan %s -> %s", orphan.hash[:12], result)
                 if result in ("tip", "reorg"):
                     await self.broadcast(
                         {"type": "inv", "kind": "block",
@@ -345,14 +410,18 @@ class Node:
 
     async def _watch_file(self):
         path = Path(self.chain_path)
-        last_mtime, last_len = 0.0, len(self.chain.chain)
+        try:
+            last_mtime = os.stat(path).st_mtime
+        except OSError:
+            last_mtime = 0.0
+        last_len = len(self.chain.chain)
         while True:
             await asyncio.sleep(0.5)
             try:
                 mtime = os.stat(path).st_mtime
             except FileNotFoundError:
                 continue
-            if mtime == last_mtime:
+            if mtime == last_mtime or mtime == self._own_mtime:
                 continue
             last_mtime = mtime
             try:
