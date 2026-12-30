@@ -11,5 +11,12 @@ dependencies = [
     "cryptography",
 ]
 
+[project.optional-dependencies]
+gui = [
+    "PyQt6",
+    "qrcode[pil]",
+    "pillow",
+]
+
 [tool.setuptools]
-packages = ["coin"]
+packages = ["coin", "coin.gui", "coin.gui.tabs"]

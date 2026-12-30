@@ -467,6 +467,10 @@ def build_parser():
     p.add_argument("--wallet-password-file", help="file containing wallet password")
     p.add_argument("--file")
 
+    p = sub.add_parser("gui", help="launch native desktop GUI (requires PyQt6)")
+    p.add_argument("--rpc", default="127.0.0.1:8433", help="node RPC host:port")
+    p.add_argument("--dashboard-url", default="http://127.0.0.1:8080")
+
     return parser
 
 
@@ -497,6 +501,9 @@ def main(argv=None):
             cmd_pos(args)
         elif args.command == "sweep":
             cmd_sweep(args)
+        elif args.command == "gui":
+            from .gui.app import run as run_gui
+            raise SystemExit(run_gui(["--rpc", args.rpc, "--dashboard-url", args.dashboard_url]))
     except (ValueError, KeyError, FileNotFoundError, OSError, json.JSONDecodeError) as exc:
         print("error: %s" % exc, file=sys.stderr)
         sys.exit(1)

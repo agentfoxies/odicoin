@@ -186,6 +186,106 @@ class RPCServer:
                 self.node._persist()
                 return tid
 
+        if method == "send":
+            sender = params.get("sender") or params.get("from")
+            recipient = params.get("recipient") or params.get("to")
+            amount = int(params.get("amount", 0))
+            fee = int(params.get("fee", 0))
+            if not sender or not recipient:
+                raise ValueError("sender and recipient are required")
+            if not str(recipient).startswith("odc_"):
+                raise ValueError("recipient must be an odc_ address")
+            if amount <= 0:
+                raise ValueError("amount must be positive")
+            if fee < 0:
+                raise ValueError("fee must be non-negative")
+            async with self.lock:
+                tx = chain.create_transaction(sender, recipient, amount, fee=fee)
+                tid = tx.txid()
+                self.node.seen_tx.add(tid)
+                self.node.tx_cache[tid] = tx
+                await self.node.broadcast(
+                    {"type": "inv", "kind": "tx", "hashes": [tid]})
+                self.node._persist()
+                return {"txid": tid, "sender": sender, "recipient": recipient,
+                        "amount": amount, "fee": fee}
+
+        if method == "getpeers":
+            peers = []
+            for p in self.node.peers:
+                peers.append({
+                    "host": p.host,
+                    "port": p.port,
+                    "height": p.height,
+                    "best_hash": p.best_hash,
+                    "encrypted": bool(getattr(p, "encrypted", False)),
+                })
+            return peers
+
+        if method == "listtransactions":
+            # Simple wallet-aware tx listing for GUI. Scans recent chain blocks
+            # and pending txs. Not a full index; capped for responsiveness.
+            address = params.get("address")
+            limit = int(params.get("limit", 200))
+            limit = max(1, min(limit, 1000))
+            addresses = set()
+            if address:
+                addresses.add(address)
+            else:
+                for w in chain.wallets.values():
+                    addresses.add(w.address)
+            height_tip = len(chain.chain)
+            def _matches(tx, pending=False, height=None, timestamp=None):
+                involved_out = any(a in addresses for (a, v) in tx.outputs)
+                involved_in = False
+                for inp in tx.inputs:
+                    try:
+                        from .crypto import address_from_pubkey
+                        if address_from_pubkey(inp.get("pubkey", "")) in addresses:
+                            involved_in = True
+                            break
+                    except Exception:
+                        continue
+                if not (involved_out or involved_in):
+                    return None
+                received = sum(v for (a, v) in tx.outputs if a in addresses)
+                sent = sum(v for (a, v) in tx.outputs if a not in addresses) if involved_in else 0
+                if involved_in and involved_out:
+                    direction = "self"
+                elif involved_in:
+                    direction = "sent"
+                else:
+                    direction = "received"
+                conf = 0 if pending or height is None else max(0, height_tip - height)
+                return {
+                    "txid": tx.txid(),
+                    "height": height,
+                    "timestamp": timestamp,
+                    "pending": pending,
+                    "confirmations": conf,
+                    "direction": direction,
+                    "received": received,
+                    "sent": sent,
+                    "fee": tx.fee,
+                    "inputs": tx.inputs,
+                    "outputs": [[a, v] for (a, v) in tx.outputs],
+                }
+            rows = []
+            # pending first
+            for tx in reversed(chain.pending):
+                row = _matches(tx, pending=True)
+                if row:
+                    rows.append(row)
+            # scan chain from tip backwards
+            for b in reversed(chain.chain):
+                for tx in b.transactions:
+                    row = _matches(tx, pending=False, height=b.index, timestamp=b.timestamp)
+                    if row:
+                        rows.append(row)
+                        if len(rows) >= limit:
+                            return rows
+            return rows[:limit]
+
         raise ValueError("unknown method: %r" % (method,))
 
 
