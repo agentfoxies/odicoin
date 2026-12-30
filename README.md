@@ -42,6 +42,9 @@ It implements:
 - `coin/tor.py` — Tor helpers: read the onion hostname, SOCKS5 client for `.onion` peers
 - `coin/cli.py` — command line interface
 - `torrc.example` — template torrc for hosting a hidden service
+- `packaging/` — one-click launcher sources and build scripts (`macos/`,
+  `windows/`, `build_all.sh`) producing `dist/Odicoin.dmg` and
+  `dist/Odicoin-Windows.zip`
 - `blockchain.json` — generated chain file (created automatically, gitignored)
 
 ## Running a node
@@ -142,6 +145,32 @@ chains. Changing `config.json` does not change an existing chain file. If a
 node's chain file was created with different parameters than the network,
 stop the node, back up `blockchain.json`, and update its `"config"` object to
 match the network before syncing.
+
+## One-click launchers (macOS `.dmg` / Windows `.exe`)
+
+The launchers start everything in the background and open the dashboard,
+so you don't have to keep typing the `serve` / `web` commands.
+
+- **macOS:** open `Odicoin.dmg`, drag **Odicoin** (and **Stop Odicoin**) to
+  Applications, then double-click **Odicoin**. It makes sure Tor is running
+  (starts the Homebrew service if not), starts the node on 8333/8433 with the
+  onion hidden service, starts the dashboard on 8080, and opens
+  `http://127.0.0.1:8080/` in the browser. Already-running pieces are left
+  alone, so clicking it again just opens the page. **Stop Odicoin** stops the
+  node and dashboard (Tor keeps running). Logs go to `.run/node.log` and
+  `.run/web.log` in the repo. It looks for the repo at `~/crypto-coin`
+  (override with `ODICOIN_HOME`).
+- **Windows:** unzip `Odicoin-Windows.zip` into your odicoin folder (for
+  example `C:\Users\hmawg\odicoin`) and double-click **Odicoin.exe**. It
+  starts Tor if `tor.exe` can be found (next to the exe, in the repo, or in
+  a folder with "tor" in its name under your Desktop; or set `ODICOIN_TOR`),
+  starts one node on 8334/8434 with the Mac onion seed, starts the dashboard
+  on 8080 (RPC 8434), and opens `http://127.0.0.1:8080/`. **Stop Odicoin.exe**
+  stops the node and dashboard.
+- Both need the repo and Python 3 with `ecdsa`; the Windows exe is a small
+  launcher (not a bundled Python runtime). Build them yourself with
+  `packaging/build_all.sh` (macOS needs Xcode command line tools; the Windows
+  cross-compile needs `brew install mingw-w64`).
 
 ## Web dashboard (wallet + merchant POS)
 
