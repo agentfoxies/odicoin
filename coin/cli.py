@@ -270,7 +270,8 @@ def cmd_serve(args):
             print(f"warning: no hostname in {args.tor} — is Tor running?")
 
     node = Node(chain, port=args.port, peers=peers, chain_path=str(path),
-                rpc_port=args.rpc_port or None, tor_proxy=tor_proxy)
+                rpc_port=args.rpc_port or None, tor_proxy=tor_proxy,
+                p2p_encryption=getattr(args, "p2p_encryption", "auto"))
     try:
         asyncio.run(node.start())
     except KeyboardInterrupt:
@@ -437,6 +438,8 @@ def build_parser():
                    help="RPC port for mine/balance (0 disables)")
     p.add_argument("--tor", help="hidden service directory (prints onion address)")
     p.add_argument("--tor-proxy", help="SOCKS5 proxy host:port for .onion peers (e.g. 127.0.0.1:9050)")
+    p.add_argument("--p2p-encryption", choices=["on", "off", "auto"], default="auto",
+                   help="P2P transport encryption: on, off, or auto (default: auto)")
     p.add_argument("--wallet-password-file", help="file containing wallet password (for encrypted wallets)")
     p.add_argument("--file")
 

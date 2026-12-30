@@ -43,12 +43,32 @@ class Peer:
         self._sync_tip = None        # last header hash accepted from this peer
         self._sync_tip_index = None  # its block index
         self._sync_target = None     # last block body awaited in current batch
+        # P2P encryption state (BIP324-inspired).
+        self.encrypted = False
+        self._enc_send_key = None
+        self._enc_recv_key = None
+        self._enc_send_nonce = 0
+        self._enc_recv_nonce = 0
+
+    def enable_encryption(self, send_key: bytes, recv_key: bytes):
+        self.encrypted = True
+        self._enc_send_key = send_key
+        self._enc_recv_key = recv_key
+        self._enc_send_nonce = 0
+        self._enc_recv_nonce = 0
 
     async def send(self, msg):
         try:
-            self.writer.write((json.dumps(msg) + "\n").encode())
+            data = json.dumps(msg).encode()
+            if self.encrypted:
+                from .p2p_crypto import encrypt_frame
+                frame = encrypt_frame(self._enc_send_key, self._enc_send_nonce, data)
+                self._enc_send_nonce += 1
+                self.writer.write(frame)
+            else:
+                self.writer.write(data + b"\n")
             await self.writer.drain()
-        except (ConnectionResetError, BrokenPipeError):
+        except (ConnectionResetError, BrokenPipeError, ValueError):
             pass
 
     async def handshake(self):
@@ -58,21 +78,39 @@ class Peer:
             "best_hash": self.node.chain.chain[-1].hash,
         })
 
-    async def read_loop(self):
+    async def read_message(self):
+        """Read one message (plaintext line or encrypted frame). Returns dict or None."""
+        if self.encrypted:
+            from .p2p_crypto import read_encrypted_frame
+            data = await read_encrypted_frame(self.reader, self._enc_recv_key, self._enc_recv_nonce)
+            self._enc_recv_nonce += 1
+            return json.loads(data.decode())
+        line = await self.reader.readline()
+        if not line:
+            return None
+        return json.loads(line)
+
+    async def read_loop(self, first_msg=None):
         try:
+            if first_msg is not None:
+                await self.node.handle(self, first_msg)
             while True:
-                line = await self.reader.readline()
-                if not line:
-                    break
                 try:
-                    msg = json.loads(line)
+                    msg = await self.read_message()
                 except json.JSONDecodeError:
                     continue
+                except ValueError as e:
+                    # Bad encrypted frame / nonce / tag.
+                    log.debug("dropping peer due to bad message: %s", e)
+                    break
+                if msg is None:
+                    break
                 await self.node.handle(self, msg)
                 # Let other tasks (RPC, other peers, periodic flush) run even
                 # while a large block batch is already buffered.
                 await asyncio.sleep(0)
-        except (ConnectionResetError, BrokenPipeError, asyncio.CancelledError):
+        except (ConnectionResetError, BrokenPipeError, asyncio.CancelledError,
+                asyncio.IncompleteReadError, ConnectionError):
             pass
         finally:
             if self in self.node.peers:
@@ -104,7 +142,7 @@ class Node:
     def __init__(self, chain: Blockchain, port=8333, peers=(), chain_path=None,
                  rpc_port=None, mempool_prune_interval=60, tx_rebroadcast_interval=30,
                  tor_proxy=None, seed_reconnect_interval=15.0,
-                 seed_connect_timeout=90.0, peers_path=None):
+                 seed_connect_timeout=90.0, peers_path=None, p2p_encryption="auto"):
         self.chain = chain
         self.port = port
         self.seed_peers = []
@@ -127,6 +165,10 @@ class Node:
         self.mempool_prune_interval = mempool_prune_interval
         self.tx_rebroadcast_interval = tx_rebroadcast_interval
         self.tor_proxy = tor_proxy
+        mode = str(p2p_encryption or "auto").lower()
+        if mode not in ("on", "off", "auto"):
+            raise ValueError("p2p_encryption must be on, off, or auto")
+        self.p2p_encryption = mode
         self._dirty = False          # chain changes not yet written to disk
         self._own_mtime = 0.0        # last mtime written by this node
         # Known peer addresses for PEX. Seeds are always included; discovered
@@ -158,8 +200,39 @@ class Node:
     async def _accept(self, reader, writer):
         peer = Peer(self, reader, writer)
         self.peers.append(peer)
-        await peer.handshake()
-        await peer.read_loop()
+        first_msg = None
+        try:
+            mode = self.p2p_encryption
+            if mode == "off":
+                await peer.handshake()
+            else:
+                # Read first line: either enc_hello (new peer) or plaintext version (old peer).
+                line = await reader.readline()
+                if not line:
+                    raise ConnectionError("empty handshake")
+                try:
+                    msg = json.loads(line)
+                except json.JSONDecodeError:
+                    msg = None
+                if isinstance(msg, dict) and msg.get("type") == "enc_hello":
+                    await self._complete_encryption_responder(peer, msg)
+                    await peer.handshake()
+                    log.info("p2p: encrypted connection from %s", writer.get_extra_info("peername"))
+                elif mode == "on":
+                    raise ValueError("peer did not offer required P2P encryption")
+                else:
+                    # auto fallback: old plaintext peer
+                    await peer.handshake()
+                    first_msg = msg
+        except BaseException:
+            if peer in self.peers:
+                self.peers.remove(peer)
+            try:
+                writer.close()
+            except Exception:
+                pass
+            return
+        await peer.read_loop(first_msg=first_msg)
 
     async def _maintain_seed_peers(self):
         """Keep trying to reach each seed peer: dial it when we have no
@@ -246,8 +319,14 @@ class Node:
         peer = Peer(self, reader, writer)
         peer.host, peer.port = host, port
         self.peers.append(peer)
+        first_msg = None
         try:
-            await peer.handshake()
+            mode = self.p2p_encryption
+            if mode == "off":
+                await peer.handshake()
+            else:
+                first_msg = await self._initiate_encryption_handshake(peer, mode)
+                await peer.handshake()
         except BaseException:
             if peer in self.peers:
                 self.peers.remove(peer)
@@ -257,8 +336,50 @@ class Node:
                 pass
             raise
         self._note_peer_addr(host, port)
-        asyncio.create_task(peer.read_loop())
+        asyncio.create_task(peer.read_loop(first_msg=first_msg))
         return peer
+
+    async def _initiate_encryption_handshake(self, peer, mode):
+        """Initiator side: send enc_hello, negotiate. Returns first plaintext
+        message to process if we fell back to plaintext (auto mode), else None."""
+        from .p2p_crypto import generate_ephemeral, derive_shared, derive_keys
+        priv, pub = generate_ephemeral()
+        hello = {"type": "enc_hello", "pubkey": pub.hex()}
+        peer.writer.write((json.dumps(hello) + "\n").encode())
+        await peer.writer.drain()
+        line = await peer.reader.readline()
+        if not line:
+            raise ConnectionError("peer closed during encryption handshake")
+        try:
+            msg = json.loads(line)
+        except json.JSONDecodeError:
+            msg = None
+        if isinstance(msg, dict) and msg.get("type") == "enc_hello_ack":
+            peer_pub = bytes.fromhex(msg["pubkey"])
+            shared = derive_shared(priv, peer_pub)
+            k_i2r, k_r2i = derive_keys(shared)
+            # initiator sends with k_i2r, receives with k_r2i
+            peer.enable_encryption(send_key=k_i2r, recv_key=k_r2i)
+            log.info("p2p: encrypted connection to %s:%s", peer.host, peer.port)
+            return None
+        if mode == "on":
+            raise ValueError("peer did not support required P2P encryption")
+        # auto fallback: peer spoke plaintext (likely old node). Process that msg.
+        log.debug("p2p: plaintext fallback to %s:%s", peer.host, peer.port)
+        return msg if isinstance(msg, dict) else None
+
+    async def _complete_encryption_responder(self, peer, hello_msg):
+        """Responder side: received enc_hello, send enc_hello_ack, enable encryption."""
+        from .p2p_crypto import generate_ephemeral, derive_shared, derive_keys
+        peer_pub = bytes.fromhex(hello_msg["pubkey"])
+        priv, pub = generate_ephemeral()
+        shared = derive_shared(priv, peer_pub)
+        k_i2r, k_r2i = derive_keys(shared)
+        ack = {"type": "enc_hello_ack", "pubkey": pub.hex()}
+        peer.writer.write((json.dumps(ack) + "\n").encode())
+        await peer.writer.drain()
+        # responder sends with k_r2i, receives with k_i2r
+        peer.enable_encryption(send_key=k_r2i, recv_key=k_i2r)
 
     async def broadcast(self, msg, exclude=None):
         for p in list(self.peers):
