@@ -99,6 +99,45 @@ class ProcessManager:
         self._tor_log_file = log_f
         return self.tor_proc
 
+    def load_seed_peers(self) -> list[str]:
+        # 1) explicit env/arg style list
+        env = os.environ.get("ODC_PEERS", "").strip()
+        peers = []
+        if env:
+            for part in env.replace("\n", ",").split(","):
+                part = part.strip()
+                if part:
+                    peers.append(part)
+        # 2) seeds.txt in data dir
+        seeds_txt = self.data_dir / "seeds.txt"
+        if seeds_txt.exists():
+            for line in seeds_txt.read_text(encoding="utf-8", errors="ignore").splitlines():
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                # allow "host:port" or full onion lines
+                if ".onion:" in line or (":" in line and not line.lower().startswith("http")):
+                    # extract last token that looks like host:port
+                    for tok in line.replace(",", " ").split():
+                        tok = tok.strip()
+                        if ".onion:" in tok or (tok.count(":") == 1 and tok.split(":")[-1].isdigit()):
+                            peers.append(tok)
+        # 3) fallback to repo SEEDS.md when running from source
+        repo_seeds = Path(__file__).resolve().parents[2] / "SEEDS.md"
+        if not peers and repo_seeds.exists():
+            for line in repo_seeds.read_text(encoding="utf-8", errors="ignore").splitlines():
+                line=line.strip()
+                for tok in line.replace("`", " ").replace(",", " ").split():
+                    tok=tok.strip()
+                    if ".onion:" in tok:
+                        peers.append(tok)
+        # de-dupe, preserve order
+        out=[]; seen=set()
+        for p in peers:
+            if p not in seen:
+                seen.add(p); out.append(p)
+        return out
+
     def read_onion_from_hs(self, timeout: float = 0) -> str | None:
         hostname = self.data_dir / "tor" / "hs" / "hostname"
         deadline = time.time() + timeout
@@ -114,11 +153,24 @@ class ProcessManager:
     def build_node_args(self, seed_mode: bool, peer_list: list[str] | None = None, wallet_password: str | None = None):
         self.node_port = pick_port(8333)
         self.rpc_port = pick_port(8433 if self.node_port == 8333 else self.node_port + 100)
-        args = [sys.executable, "-m", "coin", "serve",
-                "--port", str(self.node_port),
-                "--rpc-port", str(self.rpc_port)]
+        frozen = bool(getattr(sys, "frozen", False))
+        if frozen:
+            # Packaged launcher handles --internal-node
+            args = [sys.executable, "--internal-node", "serve",
+                    "--port", str(self.node_port),
+                    "--rpc-port", str(self.rpc_port)]
+        else:
+            args = [sys.executable, "-m", "coin", "serve",
+                    "--port", str(self.node_port),
+                    "--rpc-port", str(self.rpc_port)]
+        chain_path = self.data_dir / "blockchain.json"
+        args += ["--file", str(chain_path)]
         if seed_mode:
             args += ["--tor", str(self.data_dir / "tor" / "hs")]
+        # Tor SOCKS proxy for outbound .onion dialing (wallet mode or seed mode)
+        tor_proxy = os.environ.get("ODC_TOR_PROXY", "127.0.0.1:9050")
+        if tor_proxy:
+            args += ["--tor-proxy", tor_proxy]
         peers = [p for p in (peer_list or []) if p]
         if peers:
             args += ["--peer", ",".join(peers)]
@@ -127,6 +179,7 @@ class ProcessManager:
     def start_node(self, seed_mode: bool, peer_list: list[str] | None = None, wallet_password: str | None = None) -> subprocess.Popen:
         args = self.build_node_args(seed_mode=seed_mode, peer_list=peer_list, wallet_password=wallet_password)
         env = os.environ.copy()
+        env["ODC_DATA_DIR"] = str(self.data_dir)
         if wallet_password:
             env["ODC_WALLET_PASSWORD"] = wallet_password
         log_path = self.data_dir / "logs" / "node.log"

@@ -21,6 +21,8 @@ def test_build_node_args_seed():
     assert "--tor" in s
     assert "--peer a.onion:8333,b.onion:8333" in s
     assert str(pm.rpc_port) in s
+    assert "--file" in s
+    assert "blockchain.json" in s
 
 
 def test_write_torrc():

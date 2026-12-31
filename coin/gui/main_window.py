@@ -18,13 +18,16 @@ from .tabs.mining_tab import MiningTab
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, rpc: RpcClient | None = None, dashboard_url: str = "http://127.0.0.1:8080"):
+    def __init__(self, rpc: RpcClient | None = None, dashboard_url: str = "http://127.0.0.1:8080", process_manager=None, seed_mode: bool = False):
         super().__init__()
         self.rpc = rpc or RpcClient()
         self.dashboard_url = dashboard_url
+        self.process_manager = process_manager
+        self.seed_mode = seed_mode
         self.pool = QThreadPool.globalInstance()
         self.state = {"info": {}, "wallets": [], "online": False}
         self._refreshing = False
+        self._onion = None
 
         self.setWindowTitle("Odicoin")
         self.resize(980, 680)
@@ -57,11 +60,12 @@ class MainWindow(QMainWindow):
     def _build_status_bar(self):
         sb = QStatusBar()
         self.setStatusBar(sb)
+        self.lbl_onion = QLabel("Seed: local" if not self.seed_mode else "Onion: starting...")
         self.lbl_height = QLabel("Height: -")
         self.lbl_peers = QLabel("Peers: -")
         self.lbl_mining = QLabel("Mining: -")
         self.lbl_sync = QLabel("Offline")
-        for w in (self.lbl_height, self.lbl_peers, self.lbl_mining, self.lbl_sync):
+        for w in (self.lbl_onion, self.lbl_height, self.lbl_peers, self.lbl_mining, self.lbl_sync):
             sb.addPermanentWidget(w)
 
     def _build_menu(self):
@@ -93,6 +97,9 @@ class MainWindow(QMainWindow):
         act_web = QAction("Open Web Dashboard", self)
         act_web.triggered.connect(self.open_web_dashboard)
         help_menu.addAction(act_web)
+        act_copy_onion = QAction("Copy Onion Address", self)
+        act_copy_onion.triggered.connect(self.copy_onion_address)
+        help_menu.addAction(act_copy_onion)
         act_about = QAction("About Odicoin", self)
         act_about.triggered.connect(self.show_about)
         help_menu.addAction(act_about)
@@ -130,18 +137,64 @@ class MainWindow(QMainWindow):
         self.send_tab.update_wallets(self.state["wallets"])
         self.receive_tab.update_wallets(self.state["wallets"])
         self.mining_tab.update_state(self.state)
+        self._refresh_onion()
         # refresh tx tab lazily
         if self.tabs.currentWidget() is self.transactions_tab:
             self.transactions_tab.refresh()
+
+    def _refresh_onion(self):
+        if not self.seed_mode:
+            self.lbl_onion.setText("Mode: Wallet")
+            return
+        if self._onion:
+            self.lbl_onion.setText(f"Onion: {self._onion[:18]}...")
+            return
+        pm = self.process_manager
+        if pm:
+            onion = pm.read_onion_from_hs(timeout=0)
+            if onion:
+                self._onion = onion
+                self.lbl_onion.setText(f"Onion: {onion[:18]}...")
+                return
+        self.lbl_onion.setText("Onion: starting...")
+
+    def copy_onion_address(self):
+        if not self._onion and self.process_manager:
+            self._onion = self.process_manager.read_onion_from_hs(timeout=0)
+        if not self._onion:
+            QMessageBox.information(self, "Onion address", "Onion address not ready yet (Tor may still be starting)." if self.seed_mode else "This is wallet mode (no onion service).")
+            return
+        from PyQt6.QtWidgets import QApplication
+        QApplication.clipboard().setText(self._onion)
+        QMessageBox.information(self, "Onion address", f"Copied onion address:\n\n{self._onion}")
+
+    def shutdown(self):
+        pm = getattr(self, "process_manager", None)
+        if pm:
+            try:
+                pm.stop_all()
+            except Exception:
+                pass
+
+    def closeEvent(self, event):
+        # If managed mode, closing window should fully quit (stops node/tor).
+        if getattr(self, "process_manager", None) is not None:
+            self.shutdown()
+            event.accept()
+            from PyQt6.QtWidgets import QApplication
+            QApplication.quit()
+            return
+        super().closeEvent(event)
 
     def _on_state_error(self, err):
         self.state = {"online": False, "info": {}, "wallets": []}
         self.lbl_height.setText("Height: -")
         self.lbl_peers.setText("Peers: -")
         self.lbl_mining.setText("Mining: -")
-        self.lbl_sync.setText("Offline")
+        self.lbl_sync.setText("Offline (node starting/unreachable)")
         self.overview_tab.update_state(self.state)
         self.mining_tab.update_state(self.state)
+        self._refresh_onion()
 
     def show_encrypt_info(self):
         from PyQt6.QtWidgets import QInputDialog, QLineEdit

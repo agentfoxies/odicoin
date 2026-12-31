@@ -22,11 +22,14 @@ for tor_name in ('tor', 'tor.exe'):
         binaries.append((p, 'tor'))
 
 hiddenimports = [
+    'coin', 'coin.cli', 'coin.core', 'coin.crypto', 'coin.p2p', 'coin.p2p_crypto',
+    'coin.rpc', 'coin.tor', 'coin.payments', 'coin.payment_server', 'coin.hd',
+    'coin.wallet_crypto',
     'coin.gui', 'coin.gui.app', 'coin.gui.main_window', 'coin.gui.rpc_client',
     'coin.gui.worker', 'coin.gui.data_dir', 'coin.gui.wizard', 'coin.gui.process_manager',
     'coin.gui.tabs', 'coin.gui.tabs.overview_tab', 'coin.gui.tabs.send_tab',
     'coin.gui.tabs.receive_tab', 'coin.gui.tabs.transactions_tab', 'coin.gui.tabs.mining_tab',
-    'coin.wallet_crypto', 'coin.p2p_crypto', 'ecdsa', 'cryptography', 'qrcode', 'PIL',
+    'ecdsa', 'cryptography', 'qrcode', 'PIL',
 ]
 
 tmp = []
