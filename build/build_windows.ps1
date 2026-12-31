@@ -9,7 +9,7 @@ foreach ($Mode in @("wallet","seed")) {
   $env:ODC_BUILD_MODE = $Mode
   $Name = if ($Mode -eq "seed") { "Odicoin-Seed" } else { "Odicoin-Wallet" }
   Remove-Item -Recurse -Force "build/pyi-$Mode","dist/$Name" -ErrorAction SilentlyContinue
-  pyinstaller --noconfirm --distpath dist --workpath "build/pyi-$Mode" build/odicoin.spec
+  python -m PyInstaller --noconfirm --distpath dist --workpath "build/pyi-$Mode" build/odicoin.spec
   $Iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
   if (Test-Path $Iscc) {
     & $Iscc /DMyAppVersion=$Version /DMyAppName=$Name /DMySourceDir="dist\$Name" build\installer.iss

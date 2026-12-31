@@ -12,7 +12,7 @@ for MODE in wallet seed; do
   NAME="Odicoin-Wallet"
   [ "$MODE" = "seed" ] && NAME="Odicoin-Seed"
   rm -rf build/pyi-"$MODE" dist/"$NAME"
-  pyinstaller --noconfirm --distpath dist --workpath build/pyi-"$MODE" build/odicoin.spec
+  python3 -m PyInstaller --noconfirm --distpath dist --workpath build/pyi-"$MODE" build/odicoin.spec
   DMG="dist/${NAME}-macOS-${VER}.dmg"
   rm -f "$DMG"
   if command -v create-dmg >/dev/null 2>&1; then
