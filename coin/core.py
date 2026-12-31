@@ -16,6 +16,7 @@ Design goals (Bitcoin-like):
 
 import hashlib
 import json
+import os
 import time
 from pathlib import Path
 
@@ -825,7 +826,25 @@ class Blockchain:
     def save(self, path):
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(self.to_dict(), indent=2))
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        data = json.dumps(self.to_dict(), indent=2)
+        tmp.write_text(data)
+        os.replace(str(tmp), str(path))
+
+    @classmethod
+    def load(cls, path):
+        path = Path(path)
+        data = json.loads(path.read_text())
+        chain = cls.from_dict(data)
+        repaired_from = getattr(chain, "_repaired_from_len", None)
+        if repaired_from is not None and repaired_from != len(chain.chain):
+            try:
+                backup = path.with_suffix(".corrupt-%d.json" % int(time.time()))
+                backup.write_text(json.dumps(data))
+            except Exception:
+                pass
+            chain.save(path)
+        return chain
 
     @classmethod
     def from_dict(cls, data):
@@ -850,7 +869,26 @@ class Blockchain:
         chain.pending = [Transaction.from_dict(t) for t in data["pending"]]
         chain.unspent = {}
         # rebuild utxo by replaying the chain (never trust the file)
-        chain.unspent = chain._replay(chain.chain)
+        try:
+            chain.unspent = chain._replay(chain.chain)
+        except ValueError:
+            # Corrupted/partially-written chain file: keep a backup and
+            # truncate to the longest valid prefix so the node can recover.
+            import shutil, time as _time
+            bad = list(chain.chain)
+            repaired = None
+            for end in range(len(bad), 0, -1):
+                try:
+                    utxo = chain._replay(bad[:end])
+                    repaired = (bad[:end], utxo)
+                    break
+                except ValueError:
+                    continue
+            if repaired is None:
+                raise
+            chain.chain, chain.unspent = repaired
+            # best-effort backup of corrupted source handled by caller if path known
+            chain._repaired_from_len = len(bad)
         chain._rebuild_address_index()
         chain.pending_spent = set()
         chain.pending_added_at = {

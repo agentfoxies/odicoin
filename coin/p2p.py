@@ -783,7 +783,7 @@ class Node:
                 continue
             last_mtime = mtime
             try:
-                fresh = Blockchain.from_dict(json.loads(path.read_text()))
+                fresh = Blockchain.load(path)
             except (json.JSONDecodeError, OSError, ValueError):
                 continue
             for b in fresh.chain[last_len:]:

@@ -73,8 +73,7 @@ def open_chain(args):
     config = load_config()
     path = Path(getattr(args, "file", None) or default_chain_path())
     if path.exists():
-        data = json.loads(path.read_text())
-        chain = Blockchain.from_dict(data)
+        chain = Blockchain.load(path)
     else:
         chain = Blockchain(config)
     return chain, path
