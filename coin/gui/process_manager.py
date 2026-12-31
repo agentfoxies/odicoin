@@ -100,6 +100,13 @@ class ProcessManager:
         finally:
             s.close()
 
+    def _popen_kwargs(self):
+        kwargs = {}
+        if os.name == "nt":
+            # Prevent console window popups from child processes in frozen GUI app.
+            kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+        return kwargs
+
     def start_tor(self) -> subprocess.Popen | None:
         # If a Tor SOCKS proxy is already running, reuse it.
         if self._port_open('127.0.0.1', 9050):
@@ -109,7 +116,11 @@ class ProcessManager:
         log_path = self.data_dir / "logs" / "tor-stdout.log"
         log_path.parent.mkdir(parents=True, exist_ok=True)
         log_f = open(log_path, "ab")
-        self.tor_proc = subprocess.Popen([tor_bin, "-f", str(torrc)], stdout=log_f, stderr=subprocess.STDOUT)
+        self.tor_proc = subprocess.Popen(
+            [tor_bin, "-f", str(torrc)],
+            stdout=log_f, stderr=subprocess.STDOUT,
+            **self._popen_kwargs(),
+        )
         self._tor_log_file = log_f
         return self.tor_proc
 
@@ -215,7 +226,10 @@ class ProcessManager:
             env["ODC_WALLET_PASSWORD"] = wallet_password
         log_path = self.data_dir / "logs" / "node.log"
         log_f = open(log_path, "ab")
-        self.node_proc = subprocess.Popen(args, stdout=log_f, stderr=subprocess.STDOUT, env=env, cwd=str(self.data_dir))
+        self.node_proc = subprocess.Popen(
+            args, stdout=log_f, stderr=subprocess.STDOUT, env=env, cwd=str(self.data_dir),
+            **self._popen_kwargs(),
+        )
         self._node_log_file = log_f
         return self.node_proc
 
