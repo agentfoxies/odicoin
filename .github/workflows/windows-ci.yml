@@ -27,6 +27,10 @@ jobs:
           py -m pip install --upgrade pip
           py -m pip install -e ".[gui]" pyinstaller
 
+      - name: Fetch Tor Expert Bundle
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File build/fetch_tor.ps1 -Version "16.0.4" -Arch "windows-x86_64" -OutDir "build/cache/tor"
+
       - name: Build Wallet and Seed installers
         run: powershell -ExecutionPolicy Bypass -File build/build_windows.ps1 -Version "ci-test"
 
