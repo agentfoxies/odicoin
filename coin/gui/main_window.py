@@ -148,6 +148,7 @@ class MainWindow(QMainWindow):
             return
         if self._onion:
             self.lbl_onion.setText(f"Onion: {self._onion[:18]}...")
+            self._sync_onion_to_overview()
             return
         pm = self.process_manager
         if pm:
@@ -155,8 +156,18 @@ class MainWindow(QMainWindow):
             if onion:
                 self._onion = onion
                 self.lbl_onion.setText(f"Onion: {onion[:18]}...")
+                self._sync_onion_to_overview()
                 return
         self.lbl_onion.setText("Onion: starting...")
+
+    def _sync_onion_to_overview(self):
+        try:
+            if hasattr(self, "overview_tab") and self._onion:
+                self.overview_tab.onion_label.setText(self._onion)
+                self.overview_tab.seed_status_label.setText("Mode: Seed node (hosting)")
+                self.overview_tab.seed_hint.setText("Share this onion address so others can connect to your seed. Keep this app running to help the network.")
+        except Exception:
+            pass
 
     def copy_onion_address(self):
         if not self._onion and self.process_manager:

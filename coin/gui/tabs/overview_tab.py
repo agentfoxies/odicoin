@@ -72,6 +72,25 @@ class OverviewTab(QWidget):
             chain.addWidget(w)
         layout.addWidget(chain_box)
 
+        seed_box = QGroupBox("Seed / hosting")
+        seed_layout = QVBoxLayout(seed_box)
+        self.seed_status_label = QLabel("Mode: Wallet")
+        self.onion_label = QLineEdit()
+        self.onion_label.setReadOnly(True)
+        self.onion_label.setPlaceholderText("No onion address (Wallet mode)")
+        onion_row = QHBoxLayout()
+        onion_row.addWidget(self.onion_label, 1)
+        self.copy_onion_btn = QPushButton("Copy onion address")
+        self.copy_onion_btn.clicked.connect(self._copy_onion)
+        onion_row.addWidget(self.copy_onion_btn)
+        seed_layout.addWidget(self.seed_status_label)
+        seed_layout.addLayout(onion_row)
+        self.seed_hint = QLabel("Run Odicoin Seed to host a node and get a shareable .onion address.")
+        self.seed_hint.setWordWrap(True)
+        self.seed_hint.setStyleSheet("color:#666;")
+        seed_layout.addWidget(self.seed_hint)
+        layout.addWidget(seed_box)
+
         peers_box = QGroupBox("Peers")
         p_layout = QVBoxLayout(peers_box)
         self.peers_table = QTableWidget(0, 4)
@@ -101,6 +120,13 @@ class OverviewTab(QWidget):
         if addr:
             QApplication.clipboard().setText(addr)
             self.msg.setText("Address copied.")
+
+    def _copy_onion(self):
+        from PyQt6.QtWidgets import QApplication
+        onion = self.onion_label.text().strip()
+        if onion:
+            QApplication.clipboard().setText(onion)
+            self.msg.setText("Onion address copied.")
 
     def prompt_create_wallet(self):
         from PyQt6.QtWidgets import QInputDialog
@@ -154,8 +180,25 @@ class OverviewTab(QWidget):
         self.hash_label.setText(f"Tip: {bh[:16]}..." if isinstance(bh, str) and len(bh) > 16 else f"Tip: {bh}")
         self.peers_label.setText(f"Peers: {info.get('peers', '-')}")
         self.mempool_label.setText(f"Mempool: {info.get('pending', '-')} txs")
+        # seed/hosting info
+        mw = self.main_window
+        if getattr(mw, "seed_mode", False):
+            onion = getattr(mw, "_onion", None)
+            self.seed_status_label.setText("Mode: Seed node (hosting)")
+            if onion:
+                self.onion_label.setText(onion)
+                self.seed_hint.setText("Share this onion address so others can connect to your seed. Keep this app running to help the network.")
+            else:
+                self.onion_label.setText("")
+                self.onion_label.setPlaceholderText("Starting Tor / waiting for onion address...")
+                self.seed_hint.setText("Tor is starting. Your .onion address will appear here when ready.")
+        else:
+            self.seed_status_label.setText("Mode: Wallet")
+            self.onion_label.setText("")
+            self.onion_label.setPlaceholderText("No onion address (Wallet mode)")
+            self.seed_hint.setText("Run Odicoin Seed to host a node and get a shareable .onion address.")
         if not state.get("online"):
-            self.msg.setText("Node offline. Start Odicoin node (coin serve).")
+            self.msg.setText("Node offline. If this keeps happening, check logs in the Odicoin data folder.")
 
     def refresh_peers(self):
         if not self.main_window.state.get("online"):
