@@ -655,19 +655,21 @@ class Node:
                              "hash": block.previous_hash})
             return
         if result in ("tip", "reorg"):
-            await self.broadcast(
-                {"type": "inv", "kind": "block", "hashes": [block.hash]},
-                exclude=peer,
-            )
-            await self._drain_orphans()
+            catching_up = peer.height > len(self.chain.chain)
+            if not catching_up:
+                await self.broadcast(
+                    {"type": "inv", "kind": "block", "hashes": [block.hash]},
+                    exclude=peer,
+                )
+                await self._drain_orphans()
             self._dirty = True
             # Persist on every live block, but during catch-up let the
             # periodic flush save instead of rewriting the whole chain
             # file for each of thousands of blocks.
-            if peer.height <= len(self.chain.chain) or result == "reorg":
+            if not catching_up or result == "reorg":
                 self._persist()
             # continue header sync when we finished the current batch
-            if peer.height > len(self.chain.chain):
+            if catching_up:
                 target = getattr(peer, "_sync_target", None)
                 if target is not None and (block.hash == target or target in self.chain.blocks_by_hash):
                     peer._sync_target = None
