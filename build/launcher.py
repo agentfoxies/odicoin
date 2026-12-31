@@ -8,6 +8,18 @@ import os
 import sys
 
 
+def _detect_mode():
+    env = os.environ.get("ODC_BUILD_MODE", "").strip().lower()
+    if env in ("seed", "wallet"):
+        return env
+    # Frozen exe name fallback (PyInstaller build names: Odicoin-Seed / Odicoin-Wallet)
+    name = os.path.basename(sys.executable).lower()
+    if "seed" in name:
+        return "seed"
+    # Source/dev fallback
+    return "wallet"
+
+
 def main():
     # Support frozen packaged node subprocess: `Odicoin --internal-node serve ...`
     if len(sys.argv) > 1 and sys.argv[1] == "--internal-node":
@@ -16,7 +28,7 @@ def main():
         coin_main()
         return
 
-    mode = os.environ.get("ODC_BUILD_MODE", "wallet").strip().lower()
+    mode = _detect_mode()
     os.environ.setdefault("ODC_BUILD_MODE", mode)
     # Managed mode: launcher starts Tor/node and then the GUI.
     os.environ.setdefault("ODC_MANAGED", "1")

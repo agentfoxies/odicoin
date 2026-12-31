@@ -51,7 +51,13 @@ def run(argv=None):
     app.setApplicationName("Odicoin")
     app.setQuitOnLastWindowClosed(False)
 
-    seed_mode = bool(args.seed_mode or os.environ.get("ODC_BUILD_MODE") == "seed" or os.environ.get("ODC_SEED_MODE") == "1")
+    exe_name = os.path.basename(sys.executable).lower()
+    seed_mode = bool(
+        args.seed_mode
+        or os.environ.get("ODC_BUILD_MODE") == "seed"
+        or os.environ.get("ODC_SEED_MODE") == "1"
+        or ("seed" in exe_name and getattr(sys, "frozen", False))
+    )
     managed = bool(args.managed or os.environ.get("ODC_MANAGED") == "1" or (getattr(sys, "frozen", False) and not args.rpc))
     data_dir = ensure_data_dir(args.data_dir)
 
