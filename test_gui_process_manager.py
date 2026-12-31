@@ -32,7 +32,7 @@ def test_write_torrc():
     text = torrc.read_text()
     assert "HiddenServiceDir" in text
     assert "HiddenServicePort 8333 127.0.0.1:8333" in text
-    assert "SocksPort 9050" in text
+    assert "SocksPort 127.0.0.1:9050" in text
     assert "tor.log" in text
 
 

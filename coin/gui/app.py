@@ -79,7 +79,7 @@ def run(argv=None):
             if needs_tor:
                 splash.showMessage("Odicoin\nStarting Tor...", Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignBottom)
                 app.processEvents()
-                pm.start_tor()
+                pm.start_tor(seed_mode=seed_mode)
             splash.showMessage("Odicoin\nStarting node...", Qt.AlignmentFlag.AlignCenter | Qt.AlignmentFlag.AlignBottom)
             app.processEvents()
             pm.start_node(seed_mode=seed_mode, peer_list=peers, wallet_password=os.environ.get("ODC_WALLET_PASSWORD"))

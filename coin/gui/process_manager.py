@@ -45,6 +45,7 @@ class ProcessManager:
         self.node_proc: subprocess.Popen | None = None
         self.node_port = 8333
         self.rpc_port = 8433
+        self.tor_socks_port = 9050
 
     def locate_tor(self) -> str:
         # Bundled location (PyInstaller)
@@ -63,7 +64,7 @@ class ProcessManager:
             "Install Tor Expert Bundle from torproject.org, or use Wallet mode (no Tor needed for non-onion seeds)."
         )
 
-    def write_torrc(self) -> Path:
+    def write_torrc(self, socks_port: int = 9050) -> Path:
         tor_dir = self.data_dir / "tor"
         hs_dir = tor_dir / "hs"
         data_dir = tor_dir / "data"
@@ -81,7 +82,7 @@ class ProcessManager:
                 f"DataDirectory {data_dir}",
                 f"HiddenServiceDir {hs_dir}",
                 "HiddenServicePort 8333 127.0.0.1:8333",
-                "SocksPort 9050",
+                f"SocksPort 127.0.0.1:{socks_port}",
                 f"Log notice file {log_file}",
                 "",
             ]),
@@ -107,12 +108,21 @@ class ProcessManager:
             kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
         return kwargs
 
-    def start_tor(self) -> subprocess.Popen | None:
-        # If a Tor SOCKS proxy is already running, reuse it.
-        if self._port_open('127.0.0.1', 9050):
+    def start_tor(self, seed_mode: bool = False) -> subprocess.Popen | None:
+        # Wallet mode: reuse an existing Tor SOCKS proxy if present.
+        if not seed_mode and self._port_open('127.0.0.1', 9050):
+            self.tor_socks_port = 9050
             return None
+
+        # Seed mode (or no existing Tor): start our own Tor instance.
+        socks_port = 9050
+        if self._port_open('127.0.0.1', socks_port):
+            # Avoid conflict with an already-running system Tor.
+            socks_port = pick_port(19050)
+        self.tor_socks_port = socks_port
+
         tor_bin = self.locate_tor()
-        torrc = self.write_torrc()
+        torrc = self.write_torrc(socks_port=socks_port)
         log_path = self.data_dir / "logs" / "tor-stdout.log"
         log_path.parent.mkdir(parents=True, exist_ok=True)
         log_f = open(log_path, "ab")
@@ -210,7 +220,7 @@ class ProcessManager:
         if seed_mode:
             args += ["--tor", str(self.data_dir / "tor" / "hs")]
         # Tor SOCKS proxy for outbound .onion dialing (wallet mode or seed mode)
-        tor_proxy = os.environ.get("ODC_TOR_PROXY", "127.0.0.1:9050")
+        tor_proxy = os.environ.get("ODC_TOR_PROXY", f"127.0.0.1:{self.tor_socks_port}")
         if tor_proxy:
             args += ["--tor-proxy", tor_proxy]
         peers = [p for p in (peer_list or []) if p]
