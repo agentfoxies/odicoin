@@ -1,0 +1,52 @@
+name: Windows CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Inno Setup
+        run: choco install innosetup --yes --no-progress
+
+      - name: Install dependencies
+        run: |
+          py -m pip install --upgrade pip
+          py -m pip install -e ".[gui]" pyinstaller
+
+      - name: Build Wallet and Seed installers
+        run: powershell -ExecutionPolicy Bypass -File build/build_windows.ps1 -Version "ci-test"
+
+      - name: Verify installers
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem dist/*Setup*.exe)
+          if ($installers.Count -ne 2) {
+            throw "Expected 2 installers, found $($installers.Count)"
+          }
+          foreach ($installer in $installers) {
+            if ($installer.Length -le 0) {
+              throw "Installer is empty: $($installer.Name)"
+            }
+            Write-Host "$($installer.Name): $($installer.Length) bytes"
+          }
+
+      - name: Upload Windows installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-ci-installers
+          path: dist/*Setup*.exe
+          if-no-files-found: error
