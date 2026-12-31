@@ -21,7 +21,7 @@ class WelcomePage(QWizardPage):
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("Welcome to Odicoin — a proof-of-work cryptocurrency."))
         layout.addWidget(QLabel("This wizard will prepare your local data directory and wallet."))
-        layout.addWidget(QLabel("Odicoin is experimental software. Do not use money you cannot afford to lose."))
+        layout.addWidget(QLabel("Keep your wallet password and data directory safe."))
 
 
 class ImportPage(QWizardPage):

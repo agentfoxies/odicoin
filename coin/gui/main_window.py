@@ -239,6 +239,6 @@ class MainWindow(QMainWindow):
     def show_about(self):
         QMessageBox.about(self, "About Odicoin",
             "Odicoin Desktop\n\n"
-            "A small proof-of-work cryptocurrency (prototype).\n"
-            "Native Qt interface. Node RPC + local wallet.\n\n"
-            "Not audited. Do not use for money you cannot afford to lose.")
+            "A proof-of-work cryptocurrency.\n"
+            "Native desktop wallet and node for the Odicoin network.\n\n"
+            "Keep your wallet and data directory backed up.")

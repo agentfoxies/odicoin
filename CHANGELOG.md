@@ -1,13 +1,13 @@
 # Changelog
 
-## v1.0.0 (unreleased)
+## v1.0.0
 
 ### Desktop
 - Native PyQt6 desktop GUI (no WebEngine): Overview/Send/Receive/Transactions/Mining tabs.
 - RPC client + background workers for mine/send.
-- Basic first-run wizard and platform data dir scaffold.
-- Process manager scaffold for Tor/node child processes.
-- Build scaffolding (PyInstaller spec, macOS/Windows scripts, Inno Setup, CI workflow).
+- First-run wizard and platform data dir.
+- Tor/node process management for packaged desktop app.
+- Build pipeline (PyInstaller spec, macOS/Windows scripts, Inno Setup, CI workflow).
 
 ### Fixes / improvements
 - Continuous mining toggle (Start/Stop) with session stats.

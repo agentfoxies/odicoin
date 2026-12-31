@@ -8,9 +8,9 @@ Desktop installers (Seed/Wallet, macOS/Windows) are published on [GitHub Release
 
 Prefer terminal/source? See [RUN-A-NODE.md](RUN-A-NODE.md).
 
-Odicoin is a Bitcoin-shaped proof-of-work coin written in plain Python. It has its own chain, signed transactions, P2P sync over Tor, a local wallet/dashboard, and a real (but small) network. It is a working prototype — not a production financial system.
+Odicoin is a Bitcoin-shaped proof-of-work coin written in plain Python. It has its own chain, signed transactions, P2P sync over Tor, a local wallet/dashboard, and a live network.
 
-> **Status:** experimental / prototype. Do not use it for money you cannot afford to lose.
+> **Status:** v1.0.0 desktop release available (macOS/Windows). Back up your wallet and data directory.
 
 ---
 
