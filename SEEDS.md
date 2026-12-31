@@ -10,6 +10,7 @@ One per line, `host:port` (add your own via PR if you run a stable node):
 
 ```
 zfqwoqovfj3krfe7vqy7b3kpfiqoeupppg72yxjmukcqi2eg5w4mx4qd.onion:8333
+5m6tlvgmgwofe232mmhx3z4sy3snhcs7eedsogk7vnbao6lbd7ewu5id.onion:8333
 ```
 
 ## Connect using all seeds

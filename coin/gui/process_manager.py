@@ -176,10 +176,15 @@ class ProcessManager:
         if seeds_txt.exists():
             peers.extend(_extract(seeds_txt.read_text(encoding="utf-8", errors="ignore")))
 
-        # 3) fallback to repo SEEDS.md when running from source
-        repo_seeds = Path(__file__).resolve().parents[2] / "SEEDS.md"
-        if not peers and repo_seeds.exists():
-            peers.extend(_extract(repo_seeds.read_text(encoding="utf-8", errors="ignore")))
+        # 3) also merge bundled/source SEEDS.md (shipped bootstrap seeds)
+        candidates = []
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            candidates.append(Path(meipass) / "SEEDS.md")
+        candidates.append(Path(__file__).resolve().parents[2] / "SEEDS.md")
+        for seeds_md in candidates:
+            if seeds_md.exists():
+                peers.extend(_extract(seeds_md.read_text(encoding="utf-8", errors="ignore")))
 
         # de-dupe, preserve order
         out = []
