@@ -39,7 +39,7 @@ def test_write_torrc():
 def test_start_tor_missing():
     tmp = Path(tempfile.mkdtemp())
     pm = ProcessManager(tmp)
-    with patch("coin.gui.process_manager.shutil.which", return_value=None):
+    with patch("coin.gui.process_manager.shutil.which", return_value=None),          patch.object(ProcessManager, "_port_open", return_value=False):
         try:
             pm.start_tor()
             raise SystemExit("FAIL: should have raised")

@@ -89,7 +89,21 @@ class ProcessManager:
         )
         return torrc
 
-    def start_tor(self) -> subprocess.Popen:
+    def _port_open(self, host='127.0.0.1', port=9050, timeout=0.5) -> bool:
+        s = socket.socket()
+        s.settimeout(timeout)
+        try:
+            s.connect((host, port))
+            return True
+        except Exception:
+            return False
+        finally:
+            s.close()
+
+    def start_tor(self) -> subprocess.Popen | None:
+        # If a Tor SOCKS proxy is already running, reuse it.
+        if self._port_open('127.0.0.1', 9050):
+            return None
         tor_bin = self.locate_tor()
         torrc = self.write_torrc()
         log_path = self.data_dir / "logs" / "tor-stdout.log"
@@ -100,42 +114,59 @@ class ProcessManager:
         return self.tor_proc
 
     def load_seed_peers(self) -> list[str]:
-        # 1) explicit env/arg style list
-        env = os.environ.get("ODC_PEERS", "").strip()
+        import re
+        def _accept(tok: str) -> bool:
+            tok = tok.strip().strip("`'\"")
+            if not tok or " " in tok:
+                return False
+            # onion host:port
+            m = re.fullmatch(r"[a-z2-7]{16,56}\.onion:(\d{2,5})", tok)
+            if m:
+                port = int(m.group(1))
+                return 1 <= port <= 65535
+            # plain host:port (conservative)
+            m = re.fullmatch(r"[A-Za-z0-9.\-]+:(\d{2,5})", tok)
+            if m:
+                host = tok.rsplit(":", 1)[0].lower()
+                if host in {"host", "example.com", "seed1.onion", "seed2.onion", "seed3.onion"}:
+                    return False
+                if host.startswith("seed") and host.endswith(".onion"):
+                    return False
+                port = int(m.group(1))
+                return 1 <= port <= 65535
+            return False
+
+        def _extract(text: str) -> list[str]:
+            found = []
+            for raw in text.replace(",", " ").split():
+                tok = raw.strip().strip("`'\"()[]{}")
+                if _accept(tok):
+                    found.append(tok.strip("`'\""))
+            return found
+
         peers = []
+        # 1) explicit env
+        env = os.environ.get("ODC_PEERS", "").strip()
         if env:
-            for part in env.replace("\n", ",").split(","):
-                part = part.strip()
-                if part:
-                    peers.append(part)
+            peers.extend(_extract(env.replace("\\n", " ")))
+
         # 2) seeds.txt in data dir
         seeds_txt = self.data_dir / "seeds.txt"
         if seeds_txt.exists():
-            for line in seeds_txt.read_text(encoding="utf-8", errors="ignore").splitlines():
-                line = line.strip()
-                if not line or line.startswith("#"):
-                    continue
-                # allow "host:port" or full onion lines
-                if ".onion:" in line or (":" in line and not line.lower().startswith("http")):
-                    # extract last token that looks like host:port
-                    for tok in line.replace(",", " ").split():
-                        tok = tok.strip()
-                        if ".onion:" in tok or (tok.count(":") == 1 and tok.split(":")[-1].isdigit()):
-                            peers.append(tok)
+            peers.extend(_extract(seeds_txt.read_text(encoding="utf-8", errors="ignore")))
+
         # 3) fallback to repo SEEDS.md when running from source
         repo_seeds = Path(__file__).resolve().parents[2] / "SEEDS.md"
         if not peers and repo_seeds.exists():
-            for line in repo_seeds.read_text(encoding="utf-8", errors="ignore").splitlines():
-                line=line.strip()
-                for tok in line.replace("`", " ").replace(",", " ").split():
-                    tok=tok.strip()
-                    if ".onion:" in tok:
-                        peers.append(tok)
+            peers.extend(_extract(repo_seeds.read_text(encoding="utf-8", errors="ignore")))
+
         # de-dupe, preserve order
-        out=[]; seen=set()
+        out = []
+        seen = set()
         for p in peers:
             if p not in seen:
-                seen.add(p); out.append(p)
+                seen.add(p)
+                out.append(p)
         return out
 
     def read_onion_from_hs(self, timeout: float = 0) -> str | None:
