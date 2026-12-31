@@ -13,12 +13,32 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 
 def load_config():
-    with open(BASE_DIR / "config.json") as f:
+    checkout_config = BASE_DIR / "config.json"
+    packaged_config = Path(__file__).resolve().parent / "config.json"
+    config_path = checkout_config if checkout_config.is_file() else packaged_config
+
+    with config_path.open(encoding="utf-8") as f:
         return json.load(f)
 
 
+def user_data_dir():
+    """Return the per-user Odicoin data directory."""
+    custom_dir = os.environ.get("ODC_DATA_DIR")
+    if custom_dir:
+        return Path(custom_dir).expanduser()
+
+    xdg_dir = os.environ.get("XDG_DATA_HOME")
+    base = Path(xdg_dir).expanduser() if xdg_dir else Path.home() / ".local" / "share"
+    return base / "odicoin"
+
+
 def default_chain_path():
-    return BASE_DIR / "blockchain.json"
+    # Preserve an existing source-checkout blockchain.
+    checkout_chain = BASE_DIR / "blockchain.json"
+    if checkout_chain.is_file():
+        return checkout_chain
+
+    return user_data_dir() / "blockchain.json"
 
 
 def _wallet_password_from_args(args):
@@ -421,7 +441,7 @@ def cmd_sweep(args):
 
 def build_parser():
     parser = argparse.ArgumentParser(
-        prog="coin", description="A tiny proof-of-work cryptocurrency"
+        prog="odicoin", description="Odicoin command-line interface"
     )
     sub = parser.add_subparsers(dest="command")
 

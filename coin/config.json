@@ -1,0 +1,16 @@
+{
+  "name": "Odicoin",
+  "symbol": "ODC",
+  "difficulty": 2,
+  "block_reward": 50,
+  "initial_supply": 1000000,
+  "miner": "miner",
+  "block_time": 30,
+  "adjust_interval": 60,
+  "genesis_address": "odc_genesis",
+  "genesis_timestamp": 1700000000,
+  "mempool_ttl_seconds": 86400,
+  "block_max_bytes": 200000,
+  "mempool_max_txs": 500,
+  "halving_interval": 210000
+}

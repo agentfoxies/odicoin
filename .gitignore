@@ -13,3 +13,8 @@ backups/
 
 # Local peer-discovery state
 peers.json
+
+# Python packaging and build artifacts
+build/lib/
+build/bdist.*
+*.egg-info/
