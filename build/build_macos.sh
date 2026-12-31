@@ -5,7 +5,7 @@ cd "$ROOT"
 VER="${1:-dev}"
 mkdir -p dist
 
-python3 -m pip install -e '.[gui]' pyinstaller create-dmg >/dev/null || true
+python3 -m pip install -e '.[gui]' pyinstaller
 
 for MODE in wallet seed; do
   export ODC_BUILD_MODE="$MODE"

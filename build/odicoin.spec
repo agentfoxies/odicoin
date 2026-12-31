@@ -17,7 +17,7 @@ datas = [
 binaries = []
 # Optional bundled Tor: place in build/cache/tor/tor (or tor.exe)
 for tor_name in ('tor', 'tor.exe'):
-    p = os.path.join(os.path.dirname(__file__), 'cache', 'tor', tor_name)
+    p = os.path.join(SPECPATH, 'cache', 'tor', tor_name)
     if os.path.exists(p):
         binaries.append((p, 'tor'))
 
@@ -30,7 +30,7 @@ hiddenimports = [
 ]
 
 tmp = []
-for pkg in ('PyQt6', 'qrcode'):
+for pkg in ('qrcode',):
     try:
         d,b,h = collect_all(pkg)
         datas += d; binaries += b; hiddenimports += h

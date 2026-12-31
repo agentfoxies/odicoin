@@ -1,6 +1,7 @@
 """RPC mining test: mine through a node's RPC (no file watcher), and a
 second peer syncs the block from the inv broadcast."""
 import asyncio
+import pytest
 import json
 import socket
 import tempfile
@@ -64,6 +65,7 @@ def free_port():
     return port
 
 
+@pytest.mark.asyncio
 async def test_large_submitrawtx():
     """A payment that gathers many small UTXOs produces a >64 KiB JSON RPC
     request. The RPC reader must accept it instead of closing the connection
@@ -100,5 +102,6 @@ async def test_large_submitrawtx():
           % (len(tx.inputs), len(payload.encode()) // 1024))
 
 
-asyncio.run(main())
-asyncio.run(test_large_submitrawtx())
+if __name__ == "__main__":
+    asyncio.run(main())
+    asyncio.run(test_large_submitrawtx())

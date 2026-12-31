@@ -119,10 +119,10 @@ def test_invoice_lifecycle():
     s = invoice_status(chain, inv)
     assert s["status"] == "paid", s
     print(f"OK: invoice paid (txid {s['payment']['txid'][:16]}...)")
-    return chain
 
 
-def test_snapshot_cache(tmp):
+def test_snapshot_cache(tmp_path):
+    tmp = tmp_path
     chain = Blockchain(CONFIG)
     chain.mine()
     path = tmp / "snap-chain.json"
@@ -153,7 +153,8 @@ def test_snapshot_cache(tmp):
     print("OK: chain snapshot caches by file mtime and refreshes on change")
 
 
-def test_web_dashboard(tmp):
+def test_web_dashboard(tmp_path):
+    tmp = tmp_path
     chain = Blockchain(CONFIG)
     merchant = chain.create_wallet(name="merchant")
     chain.mine()

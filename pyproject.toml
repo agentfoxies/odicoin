@@ -20,3 +20,6 @@ gui = [
 
 [tool.setuptools]
 packages = ["coin", "coin.gui", "coin.gui.tabs"]
+
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"
