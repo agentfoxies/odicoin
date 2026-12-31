@@ -18,3 +18,7 @@ peers.json
 build/lib/
 build/bdist.*
 *.egg-info/
+
+build/cache/
+build/pyi-seed/
+build/pyi-wallet/

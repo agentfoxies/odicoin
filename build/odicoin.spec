@@ -15,11 +15,17 @@ datas = [
     ('../README.md', '.'),
 ]
 binaries = []
-# Optional bundled Tor: place in build/cache/tor/tor (or tor.exe)
-for tor_name in ('tor', 'tor.exe'):
-    p = os.path.join(SPECPATH, 'cache', 'tor', tor_name)
-    if os.path.exists(p):
-        binaries.append((p, 'tor'))
+# Optional bundled Tor: place extracted Tor expert bundle contents in build/cache/tor/
+# Includes tor binary + bundled dylibs (e.g. libevent) + pluggable transports.
+tor_cache = os.path.join(SPECPATH, 'cache', 'tor')
+if os.path.isdir(tor_cache):
+    for root, _dirs, files in os.walk(tor_cache):
+        for fn in files:
+            src = os.path.join(root, fn)
+            rel = os.path.relpath(root, tor_cache)
+            dest = os.path.join('tor', rel) if rel != '.' else 'tor'
+            # dylibs/binaries go to binaries; keep everything as binaries to preserve perms.
+            binaries.append((src, dest))
 
 hiddenimports = [
     'coin', 'coin.cli', 'coin.core', 'coin.crypto', 'coin.p2p', 'coin.p2p_crypto',
