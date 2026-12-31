@@ -672,6 +672,9 @@ class Node:
                 if target is not None and (block.hash == target or target in self.chain.blocks_by_hash):
                     peer._sync_target = None
                     await self._send_getheaders(peer)
+                elif target is None and (block.index % 200 == 0):
+                    # keep catch-up moving even if target tracking got lost
+                    await self._send_getheaders(peer)
             return
         if result == "sidechain":
             # A fork block was stored. Once the batch target is in, pull the
@@ -679,6 +682,8 @@ class Node:
             target = getattr(peer, "_sync_target", None)
             if target is not None and (block.hash == target or target in self.chain.blocks_by_hash):
                 peer._sync_target = None
+                await self._send_getheaders(peer)
+            elif target is None and (block.index % 200 == 0):
                 await self._send_getheaders(peer)
 
     async def _on_tx(self, peer, msg):
