@@ -12,7 +12,7 @@ foreach ($Mode in @("wallet","seed")) {
   python -m PyInstaller --noconfirm --distpath dist --workpath "build/pyi-$Mode" build/odicoin.spec
   $Iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
   if (Test-Path $Iscc) {
-    & $Iscc /DMyAppVersion=$Version /DMyAppName=$Name /DMySourceDir="dist\$Name" build\installer.iss
+    & $Iscc /DMyAppVersion=$Version /DMyAppName=$Name /DMySourceDir="..\dist\$Name" build\installer.iss
   } else {
     Write-Host "ISCC.exe not found; packaged folder is in dist\$Name"
   }

@@ -1,13 +1,27 @@
-#define MyAppName "Odicoin"
-#define MyAppVersion "0.0.0"
-#define MySourceDir "dist\Odicoin-Wallet"
+#ifndef MyAppName
+  #define MyAppName "Odicoin-Wallet"
+#endif
+
+#ifndef MyAppVersion
+  #define MyAppVersion "1.0.0"
+#endif
+
+#ifndef MySourceDir
+  #define MySourceDir "..\dist\Odicoin-Wallet"
+#endif
+
+#if MyAppName == "Odicoin-Seed"
+  #define MyAppId "{{B8E24D73-5FA2-4D94-A031-8C7E5B2F9402}"
+#else
+  #define MyAppId "{{A7D13C62-4E91-4C83-9F20-7B6D4A1E8301}"
+#endif
 
 [Setup]
-AppId={{C0A1E8D1-5C9B-4E2A-9D2A-ODICOIN0001}}
+AppId={#MyAppId}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
-DefaultDirName={localappdata}\Programs\Odicoin
-DefaultGroupName=Odicoin
+DefaultDirName={localappdata}\Programs\{#MyAppName}
+DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=..\dist
 OutputBaseFilename={#MyAppName}-Setup-{#MyAppVersion}
