@@ -2,7 +2,7 @@
 
 Odicoin is an independently developed, Python-based peer-to-peer cryptocurrency with proof-of-work mining, local digital wallets, and Tor-capable node networking. This repository contains the reference node, CLI, local web dashboard, and native PyQt6 desktop application.
 
-> **Development status:** Active prototype. Odicoin is not production-ready, has not been independently audited, and should not be used where loss of funds or security failures would be unacceptable.
+> **Release status:** Public v1.0.0 release. Odicoin is a real, working cryptocurrency project and network. It has not been independently audited, so use it at your own risk and back up your wallet data.
 
 ## Overview
 
@@ -239,14 +239,14 @@ See [RUN-A-NODE.md](RUN-A-NODE.md) for operator details.
 
 ## Development Status
 
-Odicoin is an active prototype and learning/engineering project. Core blockchain, wallet, P2P, mining, CLI, web dashboard, and desktop GUI functionality exist in this repository, but the project is still evolving.
+Odicoin is a publicly released, working cryptocurrency project (v1.0.0). Core blockchain, wallet, P2P, mining, CLI, web dashboard, and desktop GUI functionality are implemented and usable.
 
-Known limitations include:
+Current limitations to be aware of:
 
 - No independent security audit.
-- No formal production release process or guarantees.
-- Consensus/network behavior may change during development.
-- Local RPC/web interfaces are administrative surfaces and are not hardened for public exposure.
+- Consensus/network rules may continue to evolve across versions.
+- Local RPC/web interfaces are administrative surfaces and should not be exposed to the public internet.
+- Wallet security depends on protecting your local data directory and backups.
 
 ## Security Disclaimer
 
@@ -254,7 +254,7 @@ Known limitations include:
 - **Never share private keys or `blockchain.json`.**
 - **Do not expose local RPC/web ports to the public internet.**
 - **Use wallet encryption for at-rest protection**, but understand it is not a complete key-management/security solution.
-- **Do not treat Odicoin as production-ready or independently audited software.**
+- **Odicoin has not been independently audited. Use it at your own risk.**
 
 ## Contributing
 
