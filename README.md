@@ -2,7 +2,7 @@
 
 Odicoin is an independently developed, Python-based peer-to-peer cryptocurrency with proof-of-work mining, local digital wallets, and Tor-capable node networking. This repository contains the reference node, CLI, local web dashboard, and native PyQt6 desktop application.
 
-> **Release status:** Public v1.0.0 release. Odicoin is a real, working cryptocurrency project and network. It has not been independently audited, so use it at your own risk and back up your wallet data.
+> **Status:** Odicoin is a working proof-of-work cryptocurrency with a complete technical implementation. It is not audited. It has no market price, no exchange listing, and no legal opinion. It is a real protocol and a real chain; it is not a financial product. Do not invest money you cannot afford to lose.
 
 ## Overview
 
