@@ -166,7 +166,7 @@ def test_web_dashboard(tmp_path):
 
     p2p_port, rpc_port = free_ports(2)
     # Separate chain object for the node, like the real separate processes.
-    node_chain = Blockchain.from_dict(json.loads(chain_path.read_text()))
+    node_chain = Blockchain.load(chain_path)
     nt = NodeThread(node_chain, chain_path, p2p_port, rpc_port)
     info = nt.start()
     assert info["height"] == 3, info
@@ -211,9 +211,13 @@ def test_web_dashboard(tmp_path):
         by_addr = {x["address"]: x for x in st["wallets"]}
         assert by_addr[alice_addr]["name"] == "alice", by_addr
         assert by_addr[alice_addr]["balance"] == 0, by_addr
-        saved = json.loads(chain_path.read_text())
+        saved_wallets_path = chain_path.with_name("wallets.json")
+        if saved_wallets_path.exists():
+            saved_wallets = json.loads(saved_wallets_path.read_text()).get("wallets", [])
+        else:
+            saved_wallets = json.loads(chain_path.read_text()).get("wallets", [])
         assert any(x["address"] == alice_addr and x["name"] == "alice"
-                   for x in saved["wallets"]), "wallet not persisted by node"
+                   for x in saved_wallets), "wallet not persisted by node"
         status, err = http_json(base + "/api/wallet", {"name": "alice"})
         assert status == 400 and "already exists" in err["error"], err
         status, auto = http_json(base + "/api/wallet", {})

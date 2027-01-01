@@ -501,7 +501,7 @@ class ChainSnapshot:
             if self._chain is not None and key == self._key:
                 return self._chain
             try:
-                fresh = Blockchain.from_dict(json.loads(self.path.read_text()))
+                fresh = Blockchain.load(self.path)
             except (json.JSONDecodeError, OSError, ValueError):
                 return self._chain
             self._chain = fresh

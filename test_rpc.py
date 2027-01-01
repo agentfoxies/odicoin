@@ -77,8 +77,8 @@ async def test_large_submitrawtx():
     path = tmp / "big.json"
     chain.save(path)
     miner = chain.get_wallet(name="miner")
-    tx_source = Blockchain.from_dict(json.loads(path.read_text()))
-    node_chain = Blockchain.from_dict(json.loads(path.read_text()))
+    tx_source = Blockchain.load(path)
+    node_chain = Blockchain.load(path)
 
     p2p_port, rpc_port = free_port(), free_port()
     node = Node(node_chain, port=p2p_port, peers=(), chain_path=str(path),
