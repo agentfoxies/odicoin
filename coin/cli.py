@@ -79,6 +79,45 @@ def open_chain(args):
     return chain, path
 
 
+def _load_wallet_file(path: Path):
+    """Load wallets from wallets.json (preferred) or legacy blockchain.json."""
+    wpath = path.with_name("wallets.json")
+    if wpath.exists():
+        wdata = json.loads(wpath.read_text())
+        if isinstance(wdata, dict):
+            return wpath, wdata, list(wdata.get("wallets", [])), "wallets"
+        if isinstance(wdata, list):
+            return wpath, {"version": 1, "wallets": wdata}, list(wdata), "wallets"
+    data = json.loads(path.read_text())
+    return path, data, list(data.get("wallets", [])), "blockchain"
+
+
+def _save_wallet_file(target: Path, container: dict, wallets: list, source: str, blockchain_path: Path):
+    container["wallets"] = wallets
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(target.suffix + ".tmp")
+    tmp.write_text(json.dumps(container, indent=2))
+    os.replace(str(tmp), str(target))
+    try:
+        os.chmod(target, 0o600)
+    except Exception:
+        pass
+    # If we saved to wallets.json, strip wallets from blockchain.json.
+    if source == "wallets":
+        if blockchain_path.exists():
+            b = json.loads(blockchain_path.read_text())
+            if b.get("wallets"):
+                b["wallets"] = []
+                b["wallets_file"] = "wallets.json"
+                btmp = blockchain_path.with_suffix(blockchain_path.suffix + ".tmp")
+                btmp.write_text(json.dumps(b, indent=2))
+                os.replace(str(btmp), str(blockchain_path))
+    else:
+        # Legacy file was blockchain.json; also migrate to wallets.json.
+        wpath = blockchain_path.with_name("wallets.json")
+        _save_wallet_file(wpath, {"version": 1, "wallets": wallets}, wallets, "wallets", blockchain_path)
+
+
 def cmd_wallet(args):
     from .wallet_crypto import encrypt_secret, decrypt_secret, is_encrypted, set_password
 
@@ -86,8 +125,7 @@ def cmd_wallet(args):
         path = Path(getattr(args, "file", None) or default_chain_path())
         if not path.exists():
             raise SystemExit("no chain file found: %s" % path)
-        data = json.loads(path.read_text())
-        wallets = data.get("wallets", [])
+        target, container, wallets, source = _load_wallet_file(path)
         if not wallets:
             raise SystemExit("no wallets to encrypt")
         if all(is_encrypted(w.get("secret", "")) for w in wallets):
@@ -100,16 +138,15 @@ def cmd_wallet(args):
             if not is_encrypted(sec):
                 w["secret"] = encrypt_secret(sec, pw)
                 changed += 1
-        path.write_text(json.dumps(data, indent=2))
-        print("Encrypted %d wallet(s) in %s" % (changed, path))
+        _save_wallet_file(target, container, wallets, source, path)
+        print("Encrypted %d wallet(s). Wallet file: %s" % (changed, path.with_name("wallets.json")))
         return
 
     if args.action == "decrypt":
         path = Path(getattr(args, "file", None) or default_chain_path())
         if not path.exists():
             raise SystemExit("no chain file found: %s" % path)
-        data = json.loads(path.read_text())
-        wallets = data.get("wallets", [])
+        target, container, wallets, source = _load_wallet_file(path)
         if not wallets:
             raise SystemExit("no wallets to decrypt")
         if not any(is_encrypted(w.get("secret", "")) for w in wallets):
@@ -122,16 +159,15 @@ def cmd_wallet(args):
             if is_encrypted(sec):
                 w["secret"] = decrypt_secret(sec, password=pw)
                 changed += 1
-        path.write_text(json.dumps(data, indent=2))
-        print("Decrypted %d wallet(s) in %s" % (changed, path))
+        _save_wallet_file(target, container, wallets, source, path)
+        print("Decrypted %d wallet(s). Wallet file: %s" % (changed, path.with_name("wallets.json")))
         return
 
     if args.action == "change-password":
         path = Path(getattr(args, "file", None) or default_chain_path())
         if not path.exists():
             raise SystemExit("no chain file found: %s" % path)
-        data = json.loads(path.read_text())
-        wallets = data.get("wallets", [])
+        target, container, wallets, source = _load_wallet_file(path)
         if not any(is_encrypted(w.get("secret", "")) for w in wallets):
             raise SystemExit("wallets are not encrypted; run `coin wallet encrypt` first")
         old_pw = _wallet_password_from_args(args) or _prompt_password(confirm=False)
@@ -149,8 +185,8 @@ def cmd_wallet(args):
                 plain = decrypt_secret(sec, password=old_pw)
                 w["secret"] = encrypt_secret(plain, new_pw)
                 changed += 1
-        path.write_text(json.dumps(data, indent=2))
-        print("Changed password for %d encrypted wallet(s) in %s" % (changed, path))
+        _save_wallet_file(target, container, wallets, source, path)
+        print("Changed password for %d encrypted wallet(s). Wallet file: %s" % (changed, path.with_name("wallets.json")))
         return
 
     chain, path = open_chain(args)

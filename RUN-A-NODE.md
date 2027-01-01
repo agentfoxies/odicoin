@@ -78,6 +78,6 @@ The more independent seeds in different locations, the less the network depends 
 
 ## Notes
 
-- `blockchain.json` holds your local chain **and your wallet private keys**. Back it up. Never share it.
-- The node is the single writer of `blockchain.json` while running.
+- `wallets.json` holds your wallet private keys. `blockchain.json` holds chain state. Back it up. Never share it.
+- The node is the single writer of `blockchain.json` and `wallets.json` while running.
 - Mining: `python3 -m coin mine --rpc 127.0.0.1:8433` (or the Mine button in the web dashboard).

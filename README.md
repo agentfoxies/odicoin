@@ -18,6 +18,7 @@ The following features are implemented in the current source code:
 - **UTXO transaction model:** Signed transactions, transaction validation, mempool with expiry/size checks, and fee support.
 - **Wallets and addresses:** secp256k1 keypairs, `odc_` base58check-style addresses, wallet creation/listing, balance lookup, and local transaction history.
 - **Wallet encryption (at rest):** `coin wallet encrypt/decrypt/change-password` using PBKDF2-HMAC-SHA256 and AES-256-GCM (`cryptography`).
+- **Separated wallet storage:** Wallet keys are stored in `wallets.json` (separate from `blockchain.json` chain data), with restrictive file permissions where supported.
 - **P2P networking:** TCP JSON protocol, peer discovery via PEX (`peers.json`), seed reconnect behavior, header/block sync, and fork/reorg handling.
 - **Tor support:** Outbound `.onion` connections via Tor SOCKS5 proxy (`--tor-proxy`, default `127.0.0.1:9050`) and seed hidden-service operation.
 - **Local RPC and web dashboard:** Node RPC on localhost and a browser dashboard (`coin web`) for wallet, send, receive, mining, and basic merchant/payment tools.
@@ -114,7 +115,7 @@ Notes:
 
 - `.onion` peers use Tor SOCKS5 on `127.0.0.1:9050` by default (`--tor-proxy` to override).
 - The node listens for P2P on `--port` and local RPC on `127.0.0.1:--rpc-port`.
-- The running node is the single writer of `blockchain.json`.
+- The running node is the single writer of chain/wallet data files (`blockchain.json` + `wallets.json`).
 
 ### Create a wallet
 
@@ -220,7 +221,8 @@ Screenshots below show the native PyQt6 desktop interface rendered with local te
 
 ### Data and runtime model
 
-- Default data file: `blockchain.json` (contains chain state and local wallet keys).
+- Chain state file: `blockchain.json` (chain/UTXO/mempool state; no wallet private keys).
+- Wallet file: `wallets.json` (local wallet keys; can be encrypted at rest). Legacy `blockchain.json` files that still contain wallets are auto-migrated on load/save.
 - Desktop data directory defaults to an OS-appropriate app data location (see [RELEASES.md](RELEASES.md)).
 - RPC/web interfaces are intended for local use.
 
@@ -250,10 +252,10 @@ Current limitations to be aware of:
 
 ## Security Disclaimer
 
-- **Back up `blockchain.json` and your data directory.** It may contain private keys.
-- **Never share private keys or `blockchain.json`.**
+- **Back up both `wallets.json` and `blockchain.json` (and your full data directory).** `wallets.json` contains private keys.
+- **Never share private keys, `wallets.json`, or unencrypted backups.**
+- **Encrypt wallets at rest** (`coin wallet encrypt`) and protect the password.
 - **Do not expose local RPC/web ports to the public internet.**
-- **Use wallet encryption for at-rest protection**, but understand it is not a complete key-management/security solution.
 - **Odicoin has not been independently audited. Use it at your own risk.**
 
 ## Contributing

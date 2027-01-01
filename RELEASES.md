@@ -24,7 +24,7 @@ Native PyQt6 desktop app (no embedded webview). The HTTP dashboard remains avail
 
 ## First run
 
-- Data dir: `~/Library/Application Support/Odicoin/` (macOS), `%APPDATA%\Odicoin\` (Windows), `~/.local/share/odicoin/` (Linux).
+- Data dir: `~/Library/Application Support/Odicoin/` (macOS), `%APPDATA%\Odicoin\` (Windows), `~/.local/share/odicoin/` (Linux). Back up both `wallets.json` and `blockchain.json`.
 - Wizard can import an existing `blockchain.json`, set an optional wallet password, and prepares mode defaults.
 - Seed mode: Tor hidden service is created; onion address appears after Tor starts.
 - Wallet mode: connects to seeds from `SEEDS.md`/`seeds.txt`.

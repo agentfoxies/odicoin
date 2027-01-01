@@ -814,27 +814,74 @@ class Blockchain:
 
     # ---------- persistence ----------
 
-    def to_dict(self):
-        return {
+    def wallets_path_for(self, path):
+        path = Path(path)
+        return path.with_name("wallets.json")
+
+    def to_dict(self, include_wallets=True):
+        data = {
             "config": self.config,
-            "wallets": [w.to_dict() for w in self.wallets.values()],
             "chain": [b.to_dict() for b in self.chain],
             "pending": [tx.to_dict() for tx in self.pending],
             "pending_added_at": dict(self.pending_added_at),
         }
+        if include_wallets:
+            data["wallets"] = [w.to_dict() for w in self.wallets.values()]
+        else:
+            data["wallets"] = []
+            data["wallets_file"] = "wallets.json"
+        return data
+
+    def save_wallets(self, path):
+        path = Path(path)
+        wpath = self.wallets_path_for(path)
+        wpath.parent.mkdir(parents=True, exist_ok=True)
+        tmp = wpath.with_suffix(wpath.suffix + ".tmp")
+        payload = {"version": 1, "wallets": [w.to_dict() for w in self.wallets.values()]}
+        tmp.write_text(json.dumps(payload, indent=2))
+        os.replace(str(tmp), str(wpath))
+        try:
+            os.chmod(wpath, 0o600)
+        except Exception:
+            pass
+        return wpath
 
     def save(self, path):
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
+        # Save wallets separately (private keys must not live in blockchain.json).
+        self.save_wallets(path)
         tmp = path.with_suffix(path.suffix + ".tmp")
-        data = json.dumps(self.to_dict(), indent=2)
+        data = json.dumps(self.to_dict(include_wallets=False), indent=2)
         tmp.write_text(data)
         os.replace(str(tmp), str(path))
+        try:
+            os.chmod(path, 0o600)
+        except Exception:
+            pass
 
     @classmethod
     def load(cls, path):
         path = Path(path)
         data = json.loads(path.read_text())
+        # Load wallets from separate wallets.json (preferred) or legacy blockchain.json.
+        wpath = path.with_name("wallets.json")
+        wallet_data = None
+        if wpath.exists():
+            try:
+                wallet_data = json.loads(wpath.read_text())
+            except Exception:
+                wallet_data = None
+        if isinstance(wallet_data, dict) and isinstance(wallet_data.get("wallets"), list):
+            data = dict(data)
+            data["wallets"] = wallet_data["wallets"]
+        elif isinstance(wallet_data, list):
+            data = dict(data)
+            data["wallets"] = wallet_data
+        else:
+            # legacy: wallets inside blockchain.json
+            data = dict(data)
+            data.setdefault("wallets", [])
         chain = cls.from_dict(data)
         repaired_from = getattr(chain, "_repaired_from_len", None)
         if repaired_from is not None and repaired_from != len(chain.chain):
@@ -844,6 +891,12 @@ class Blockchain:
             except Exception:
                 pass
             chain.save(path)
+        # Auto-migrate legacy wallets out of blockchain.json.
+        if (not wpath.exists()) and data.get("wallets"):
+            try:
+                chain.save(path)
+            except Exception:
+                pass
         return chain
 
     @classmethod
@@ -864,7 +917,7 @@ class Blockchain:
         chain.block_time = int(config.get("block_time", 30))
         chain.adjust_interval = int(config.get("adjust_interval", 60))
         chain.mempool_ttl = int(config.get("mempool_ttl_seconds", 86400))
-        chain.wallets = {w["address"]: Wallet.from_dict(w) for w in data["wallets"]}
+        chain.wallets = {w["address"]: Wallet.from_dict(w) for w in data.get("wallets", [])}
         chain.chain = [Block.from_dict(b) for b in data["chain"]]
         chain.pending = [Transaction.from_dict(t) for t in data["pending"]]
         chain.unspent = {}

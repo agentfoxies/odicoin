@@ -217,28 +217,55 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Encrypt Wallet", "Passwords did not match.")
             return
         # File-based encryption (safe when node is stopped).
-        path = None
-        # Try common locations
         from pathlib import Path
-        for cand in [Path.cwd() / "blockchain.json", Path.home() / "crypto-coin" / "blockchain.json", Path.home() / "odicoin" / "blockchain.json"]:
+        import json
+        from ..wallet_crypto import encrypt_secret, is_encrypted
+        candidates = []
+        data_dir = Path.home() / "Library" / "Application Support" / "Odicoin"
+        candidates += [data_dir / "wallets.json", data_dir / "blockchain.json"]
+        candidates += [Path.cwd() / "wallets.json", Path.cwd() / "blockchain.json"]
+        candidates += [Path.home() / "crypto-coin" / "wallets.json", Path.home() / "crypto-coin" / "blockchain.json"]
+        path = None
+        for cand in candidates:
             if cand.exists():
                 path = cand
                 break
         if path is None:
-            QMessageBox.warning(self, "Encrypt Wallet", "Could not find blockchain.json. Stop node and run: python3 -m coin wallet encrypt")
+            QMessageBox.warning(self, "Encrypt Wallet", "Could not find wallets.json/blockchain.json. Stop node and run: python3 -m coin wallet encrypt")
             return
         try:
-            import json
-            from ..wallet_crypto import encrypt_secret, is_encrypted
-            data = json.loads(path.read_text())
-            wallets = data.get("wallets", [])
+            raw = json.loads(path.read_text())
+            if path.name == "wallets.json":
+                container = raw if isinstance(raw, dict) else {"version": 1, "wallets": raw}
+                wallets = container.get("wallets", [])
+            else:
+                container = raw
+                # prefer wallets.json next to blockchain.json
+                wpath = path.with_name("wallets.json")
+                if wpath.exists():
+                    wraw = json.loads(wpath.read_text())
+                    container = wraw if isinstance(wraw, dict) else {"version": 1, "wallets": wraw}
+                    wallets = container.get("wallets", [])
+                    path = wpath
+                else:
+                    wallets = container.get("wallets", [])
             changed = 0
             for w in wallets:
                 sec = w.get("secret", "")
                 if sec and not is_encrypted(sec):
                     w["secret"] = encrypt_secret(sec, pw)
                     changed += 1
-            path.write_text(json.dumps(data, indent=2))
+            container_to_save = container if isinstance(container, dict) else {"version": 1, "wallets": wallets}
+            container_to_save["wallets"] = wallets
+            path.write_text(json.dumps(container_to_save, indent=2))
+            # If we encrypted legacy blockchain.json, migrate wallets out.
+            bc = path.with_name("blockchain.json")
+            if path.name == "wallets.json" and bc.exists():
+                b = json.loads(bc.read_text())
+                if b.get("wallets"):
+                    b["wallets"] = []
+                    b["wallets_file"] = "wallets.json"
+                    bc.write_text(json.dumps(b, indent=2))
             QMessageBox.information(self, "Encrypted", f"Encrypted {changed} wallet(s) in {path}.\n\nIf the node is running, restart it with --wallet-password-file or ODC_WALLET_PASSWORD.")
         except Exception as e:
             QMessageBox.warning(self, "Encrypt failed", str(e))
