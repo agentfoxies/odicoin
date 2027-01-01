@@ -132,7 +132,13 @@ class MainWindow(QMainWindow):
         self.lbl_peers.setText(f"Peers: {info.get('peers', '-')}")
         mining = info.get("mining")
         self.lbl_mining.setText("Mining: active" if mining else "Mining: idle")
-        self.lbl_sync.setText("Synced / Live")
+        peers = info.get("peers", 0) or 0
+        if mining:
+            self.lbl_sync.setText("Mining")
+        elif peers > 0:
+            self.lbl_sync.setText("Connected / syncing")
+        else:
+            self.lbl_sync.setText("Running (no peers yet)")
         self.overview_tab.update_state(self.state)
         self.send_tab.update_wallets(self.state["wallets"])
         self.receive_tab.update_wallets(self.state["wallets"])
@@ -198,11 +204,21 @@ class MainWindow(QMainWindow):
         super().closeEvent(event)
 
     def _on_state_error(self, err):
-        self.state = {"online": False, "info": {}, "wallets": []}
-        self.lbl_height.setText("Height: -")
-        self.lbl_peers.setText("Peers: -")
+        # Keep last known data so balance/height don't flash to "—" on transient RPC timeouts.
+        prev = getattr(self, "state", {}) or {}
+        info = prev.get("info") or {}
+        wallets = prev.get("wallets") or []
+        self.state = {"online": False, "info": info, "wallets": wallets, "stale": True, "error": str(err)}
+        if info.get("height") is not None:
+            self.lbl_height.setText(f"Height: {info.get('height')} (stale)")
+        else:
+            self.lbl_height.setText("Height: -")
+        if info.get("peers") is not None:
+            self.lbl_peers.setText(f"Peers: {info.get('peers')} (stale)")
+        else:
+            self.lbl_peers.setText("Peers: -")
         self.lbl_mining.setText("Mining: -")
-        self.lbl_sync.setText("Offline (node starting/unreachable)")
+        self.lbl_sync.setText("Unreachable — retrying...")
         self.overview_tab.update_state(self.state)
         self.mining_tab.update_state(self.state)
         self._refresh_onion()

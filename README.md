@@ -239,16 +239,18 @@ You do not need to add every community node to `SEEDS.md`. A small number of sta
 
 See [RUN-A-NODE.md](RUN-A-NODE.md) for operator details.
 
-## Development Status
+## Development status
 
-Odicoin is a publicly released, working cryptocurrency project (v1.0.0). Core blockchain, wallet, P2P, mining, CLI, web dashboard, and desktop GUI functionality are implemented and usable.
+Odicoin v1.0.0 is a completed implementation of a proof-of-work
+cryptocurrency. The chain, wallet, P2P layer, mining, and desktop
+application are functional and tested.
 
-Current limitations to be aware of:
+It has not been independently security-audited. It has no exchange
+listing and no market price. It is not suitable for storing value.
 
-- No independent security audit.
-- Consensus/network rules may continue to evolve across versions.
-- Local RPC/web interfaces are administrative surfaces and should not be exposed to the public internet.
-- Wallet security depends on protecting your local data directory and backups.
+If you are evaluating Odicoin as an investment: don't. If you are
+evaluating it as a software project: the code is the specification.
+If you find a bug, the issue tracker is open.
 
 ## Security Disclaimer
 

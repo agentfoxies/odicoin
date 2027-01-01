@@ -116,6 +116,13 @@ class RPCServer:
             async with self.lock:
                 if self._mining:
                     raise ValueError("A block is already being mined. Try again in a moment.")
+                # Don't mine on a stale local chain.
+                peer_heights = [int(getattr(p, "height", -1)) for p in self.node.peers if int(getattr(p, "height", -1)) >= 0]
+                if peer_heights:
+                    best_peer = max(peer_heights)
+                    local_h = len(chain.chain) - 1
+                    if local_h < best_peer - 5:
+                        raise ValueError("Node is not synced yet (local %d / network %d). Wait for sync before mining." % (local_h, best_peer))
                 self._mining = True
             try:
                 async with self.lock:

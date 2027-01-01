@@ -198,7 +198,10 @@ class OverviewTab(QWidget):
             self.onion_label.setPlaceholderText("No onion address (Wallet mode)")
             self.seed_hint.setText("Run Odicoin Seed to host a node and get a shareable .onion address.")
         if not state.get("online"):
-            self.msg.setText("Node offline. If this keeps happening, check logs in the Odicoin data folder.")
+            if state.get("stale") and (state.get("wallets") or state.get("info")):
+                self.msg.setText("Connection issue (showing last known data). Retrying...")
+            else:
+                self.msg.setText("Starting node / connecting... If this keeps happening, check logs in the Odicoin data folder.")
 
     def refresh_peers(self):
         if not self.main_window.state.get("online"):
