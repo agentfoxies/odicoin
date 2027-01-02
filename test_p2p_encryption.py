@@ -184,8 +184,7 @@ async def main():
                p2p_encryption="auto")
     at3b = asyncio.create_task(a3b.start())
     assert await wait_until(lambda: len(a3b.peers) == 1 and len(b3.peers) == 1, timeout=10.0), "reconnect failed"
-    assert a3b.peers[0].encrypted is True
-    assert b3.peers[0].encrypted is True
+    assert await wait_until(lambda: a3b.peers[0].encrypted is True and b3.peers[0].encrypted is True, timeout=10.0), "reconnect not encrypted"
     print("OK: encrypted reconnect works")
 
     for t in (at3b, bt3):
@@ -195,4 +194,9 @@ async def main():
     print("All P2P encryption tests passed")
 
 
-asyncio.run(main())
+def test_p2p_encryption():
+    asyncio.run(main())
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
