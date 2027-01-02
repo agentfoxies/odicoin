@@ -64,6 +64,15 @@ Available artifacts (when published):
 - `Odicoin-Seed-Setup-<ver>.exe`
 - `SHA256SUMS.txt`
 
+Current v1.0.0 SHA256 checksums:
+
+```text
+059b11fd6d3af9175d2e8868cbbba8ea9bef4b3919e5a1c4b1514b15339a3682  Odicoin-Wallet-macOS-v1.0.0.dmg
+1be3d8cf69efcb885f6afbcb0cc4f1ebb4fe800a91884ace50420d4a125a16af  Odicoin-Seed-macOS-v1.0.0.dmg
+e9648ef8560bd2147cc5e9beab14cb893701f008a298f8506a73a18c6b9a9bb2  Odicoin-Wallet-Setup-v1.0.0.exe
+8c524b2e74d463e4c6216f12cbd7e8025353f0969a6958a000588819d04cd928  Odicoin-Seed-Setup-v1.0.0.exe
+```
+
 #### Windows
 
 1. Download the appropriate `Setup.exe` from Releases.

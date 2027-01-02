@@ -65,19 +65,23 @@ def main():
         chain2.mine()
     # save plaintext then encrypt on disk
     chain2.save(chain_path)
-    data = json.loads(chain_path.read_text())
+    wallets_path = chain_path.with_name("wallets.json")
+    data = json.loads(wallets_path.read_text())
     for w in data["wallets"]:
         w["secret"] = encrypt_secret(w["secret"], "s3cret")
-    chain_path.write_text(json.dumps(data, indent=2))
+    wallets_path.write_text(json.dumps(data, indent=2))
     # confirm all secrets encrypted
-    data2 = json.loads(chain_path.read_text())
+    data2 = json.loads(wallets_path.read_text())
     assert all(is_encrypted(w["secret"]) for w in data2["wallets"])
     assert all(w["secret"].startswith("enc:") for w in data2["wallets"])
+    # blockchain.json should not contain wallet secrets
+    chain_data = json.loads(chain_path.read_text())
+    assert chain_data.get("wallets") == []
     print("OK: secrets on disk start with enc:")
 
     # load without password
     clear_password()
-    loaded = Blockchain.from_dict(json.loads(chain_path.read_text()))
+    loaded = Blockchain.load(chain_path)
     # addresses unchanged, balances visible
     assert loaded.get_balance(miner2.address) > 0
     assert loaded.get_balance(bob.address) >= 0
@@ -96,7 +100,7 @@ def main():
     clear_password()
     set_password("wrong")
     try:
-        Blockchain.from_dict(json.loads(chain_path.read_text()))
+        Blockchain.load(chain_path)
         raise SystemExit("FAIL: wrong password should fail load")
     except ValueError as e:
         assert "wrong" in str(e).lower(), e
@@ -105,7 +109,7 @@ def main():
 
     # load with correct password can send
     set_password("s3cret")
-    loaded2 = Blockchain.from_dict(json.loads(chain_path.read_text()))
+    loaded2 = Blockchain.load(chain_path)
     loaded2.create_transaction(miner2.address, bob.address, 1, fee=0)
     loaded2.mine()
     assert loaded2.get_balance(bob.address) == 1
@@ -131,11 +135,19 @@ def main():
     pwfile.write_text("testpass\n")
     r = run("wallet", "encrypt", "--file", "chain.json", "--wallet-password-file", str(pwfile), cwd=cli_tmp, env=env)
     assert r.returncode == 0, r.stdout + r.stderr
-    data = json.loads((cli_tmp / "chain.json").read_text())
+    wallets_file = cli_tmp / "wallets.json"
+    chain_file = cli_tmp / "chain.json"
+    if wallets_file.exists():
+        data = json.loads(wallets_file.read_text())
+    else:
+        data = json.loads(chain_file.read_text())
     assert all(w["secret"].startswith("enc:") for w in data["wallets"])
     # addresses unchanged and visible
     addrs = [w["address"] for w in data["wallets"]]
     assert all(a.startswith("odc_") for a in addrs)
+    # chain file should not contain secrets
+    chain_data = json.loads(chain_file.read_text())
+    assert chain_data.get("wallets") == []
     print("OK: CLI encrypt writes enc: secrets")
 
     # list still shows balances (no password needed)
@@ -173,7 +185,12 @@ def main():
     # decrypt
     r = run("wallet", "decrypt", "--file", "chain.json", "--wallet-password-file", str(pwfile), cwd=cli_tmp, env=env)
     assert r.returncode == 0, r.stdout + r.stderr
-    data = json.loads((cli_tmp / "chain.json").read_text())
+    wallets_file = cli_tmp / "wallets.json"
+    chain_file = cli_tmp / "chain.json"
+    if wallets_file.exists():
+        data = json.loads(wallets_file.read_text())
+    else:
+        data = json.loads(chain_file.read_text())
     assert all(not w["secret"].startswith("enc:") for w in data["wallets"])
     print("OK: CLI decrypt restores plaintext secrets")
 
