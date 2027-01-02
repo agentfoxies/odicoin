@@ -411,7 +411,8 @@ def cmd_pos(args):
                        min_confirmations=args.confirmations,
                        chain_file=str(path),
                        rpc_host=rpc_host, rpc_port=rpc_port,
-                       merchant_address=merchant_wallet.address)
+                       merchant_address=merchant_wallet.address,
+                       bind_host=getattr(args, "host", "127.0.0.1"))
 
 
 def cmd_sweep(args):
@@ -526,6 +527,7 @@ def build_parser():
     p.add_argument("--file")
 
     def add_web_args(p):
+        p.add_argument("--host", default="127.0.0.1", help="bind host (default 127.0.0.1; use 0.0.0.0 only on trusted networks)")
         p.add_argument("--port", type=int, default=8080)
         p.add_argument("--confirmations", type=int, default=1)
         p.add_argument("--merchant", help="merchant wallet name (default: merchant)")

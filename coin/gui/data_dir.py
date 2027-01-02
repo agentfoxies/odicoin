@@ -49,6 +49,10 @@ def ensure_data_dir(data_dir: Path | None = None) -> Path:
     d.mkdir(parents=True, exist_ok=True)
     for sub in ("tor", "tor/hs", "logs", "backups"):
         (d / sub).mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(d, 0o700)
+    except Exception:
+        pass
 
     # Copy defaults only on first run (never overwrite).
     cfg_dst = d / "config.json"

@@ -859,7 +859,7 @@ class PaymentHTTPHandler(BaseHTTPRequestHandler):
 
 def run_payment_server(chain, store, port=8080, min_confirmations=1,
                        chain_file=None, rpc_host="127.0.0.1", rpc_port=8433,
-                       merchant_address=None, bind_host="0.0.0.0"):
+                       merchant_address=None, bind_host="127.0.0.1"):
     snapshot = ChainSnapshot(chain_file, initial_chain=chain)
     wallet_list = [{"name": w.name, "address": w.address}
                    for w in chain.wallets.values()]

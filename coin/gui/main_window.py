@@ -234,7 +234,7 @@ class MainWindow(QMainWindow):
             return
         # File-based encryption (safe when node is stopped).
         from pathlib import Path
-        import json
+        import json, os
         from ..wallet_crypto import encrypt_secret, is_encrypted
         from .data_dir import default_data_dir
         candidates = []
@@ -274,6 +274,10 @@ class MainWindow(QMainWindow):
             container_to_save = container if isinstance(container, dict) else {"version": 1, "wallets": wallets}
             container_to_save["wallets"] = wallets
             path.write_text(json.dumps(container_to_save, indent=2))
+            try:
+                os.chmod(path, 0o600)
+            except Exception:
+                pass
             # If we encrypted legacy blockchain.json, migrate wallets out.
             bc = path.with_name("blockchain.json")
             if path.name == "wallets.json" and bc.exists():
@@ -282,6 +286,10 @@ class MainWindow(QMainWindow):
                     b["wallets"] = []
                     b["wallets_file"] = "wallets.json"
                     bc.write_text(json.dumps(b, indent=2))
+                    try:
+                        os.chmod(bc, 0o600)
+                    except Exception:
+                        pass
             QMessageBox.information(self, "Encrypted", f"Encrypted {changed} wallet(s) in {path}.\n\nIf the node is running, restart it with --wallet-password-file or ODC_WALLET_PASSWORD.")
         except Exception as e:
             QMessageBox.warning(self, "Encrypt failed", str(e))
