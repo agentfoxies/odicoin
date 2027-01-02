@@ -236,11 +236,11 @@ class MainWindow(QMainWindow):
         from pathlib import Path
         import json
         from ..wallet_crypto import encrypt_secret, is_encrypted
+        from .data_dir import default_data_dir
         candidates = []
-        data_dir = Path.home() / "Library" / "Application Support" / "Odicoin"
+        data_dir = default_data_dir()
         candidates += [data_dir / "wallets.json", data_dir / "blockchain.json"]
         candidates += [Path.cwd() / "wallets.json", Path.cwd() / "blockchain.json"]
-        candidates += [Path.home() / "crypto-coin" / "wallets.json", Path.home() / "crypto-coin" / "blockchain.json"]
         path = None
         for cand in candidates:
             if cand.exists():

@@ -198,6 +198,13 @@ class Node:
             await server.serve_forever()
 
     async def _accept(self, reader, writer):
+        if len(self.peers) >= MAX_PEERS:
+            try:
+                writer.close()
+                await writer.wait_closed()
+            except Exception:
+                pass
+            return
         peer = Peer(self, reader, writer)
         self.peers.append(peer)
         first_msg = None
@@ -253,9 +260,10 @@ class Node:
         key = (host, port)
         self._seed_connecting.add(key)
         try:
-            await asyncio.wait_for(self.connect_to(host, port),
-                                   timeout=self.seed_connect_timeout)
-            log.info("connected to seed %s:%d", host, port)
+            peer = await asyncio.wait_for(self.connect_to(host, port),
+                                          timeout=self.seed_connect_timeout)
+            if peer:
+                log.info("connected to seed %s:%d", host, port)
         except asyncio.CancelledError:
             raise
         except Exception as e:
@@ -293,9 +301,10 @@ class Node:
             return
         self._seed_connecting.add(key)
         try:
-            await asyncio.wait_for(self.connect_to(host, port),
-                                   timeout=min(30.0, self.seed_connect_timeout))
-            log.info("connected to discovered peer %s:%d", host, port)
+            peer = await asyncio.wait_for(self.connect_to(host, port),
+                                          timeout=min(30.0, self.seed_connect_timeout))
+            if peer:
+                log.info("connected to discovered peer %s:%d", host, port)
         except asyncio.CancelledError:
             raise
         except Exception as e:
@@ -304,6 +313,8 @@ class Node:
             self._seed_connecting.discard(key)
 
     async def connect_to(self, host, port):
+        if len(self.peers) >= MAX_PEERS:
+            return None
         addr = _normalize_peer_addr(host, port)
         if addr is None:
             raise ValueError("invalid peer address %r:%r" % (host, port))
