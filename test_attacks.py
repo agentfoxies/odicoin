@@ -221,7 +221,7 @@ def test_corrupt_chain_rejected_when_unrecoverable():
 
 
 # E: P2P fuzz basics
-async def test_p2p_fuzz():
+async def _p2p_fuzz():
     port = 18444
     n = Node(Blockchain(CONFIG), port=port, peers=[], chain_path=str(Path(tempfile.mkdtemp())/"n.json"))
     t = asyncio.create_task(n.start())
@@ -255,7 +255,7 @@ async def test_p2p_fuzz():
 
 
 # K: reconnect
-async def test_reconnect_after_drop():
+async def _reconnect_after_drop():
     port = 18333
     a = Node(Blockchain(CONFIG), port=port, peers=[], chain_path=str(Path(tempfile.mkdtemp())/"a.json"), seed_reconnect_interval=0.2)
     at = asyncio.create_task(a.start())
@@ -282,6 +282,14 @@ async def test_reconnect_after_drop():
     print("OK: reconnect after drop")
 
 
+def test_p2p_fuzz():
+    asyncio.run(_p2p_fuzz())
+
+
+def test_reconnect_after_drop():
+    asyncio.run(_reconnect_after_drop())
+
+
 def main():
     test_double_spend()
     test_replay_unknown_utxo()
@@ -292,8 +300,8 @@ def main():
     test_withheld_block_stale()
     test_tampered_wallet_file()
     test_corrupt_chain_rejected_when_unrecoverable()
-    asyncio.run(test_p2p_fuzz())
-    asyncio.run(test_reconnect_after_drop())
+    asyncio.run(_p2p_fuzz())
+    asyncio.run(_reconnect_after_drop())
     print("All attack tests passed")
 
 
